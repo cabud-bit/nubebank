@@ -26,7 +26,11 @@ metadata:
     app.kubernetes.io/name: gateway
     app.kubernetes.io/part-of: nubebank
 data:
-  gateway.conf: |
+  # Es una PLANTILLA: al arrancar, el entrypoint de nginx reemplaza las
+  # ${VARIABLES} de entorno y escribe el resultado en /etc/nginx/conf.d/.
+  # (Las variables de nginx como $host no se tocan: solo se sustituyen
+  #  nombres que existan como variables de entorno.)
+  gateway.conf.template: |
     # --- Id de correlación: usa el que venga, o genera uno nuevo ---
     map $http_x_request_id $req_id {
       default $http_x_request_id;
@@ -48,10 +52,21 @@ data:
       '"ms":$request_time,"upstream":"$upstream_addr","upstreamMs":"$upstream_response_time"}';
     access_log /dev/stdout json;
 
+    # --- DNS en tiempo de ejecución ---
+    # Sin esto, nginx resuelve los nombres SOLO al arrancar: si el DNS del
+    # clúster aún no responde (p. ej. tras un corte de luz) o un Service no
+    # existe, nginx se niega a iniciar. Con "resolver" + "resolve" arranca
+    # igual y vuelve a consultar el DNS cada 10 s.
+    # ${NGINX_LOCAL_RESOLVERS} lo rellena el entrypoint de la imagen con los
+    # servidores DNS de /etc/resolv.conf del pod (no se fija ninguna IP aquí).
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+    resolver_timeout 3s;
+
     # --- Destinos (Services de Kubernetes) con conexiones reutilizables ---
-    upstream clientes       { server clientes.nubebank-dev.svc.cluster.local:8080;       keepalive 16; }
-    upstream cuentas        { server cuentas.nubebank-dev.svc.cluster.local:8080;        keepalive 16; }
-    upstream transferencias { server transferencias.nubebank-dev.svc.cluster.local:8080; keepalive 16; }
+    # "zone" es memoria compartida entre workers, obligatoria para "resolve".
+    upstream clientes       { zone up_clientes 64k;       server clientes.nubebank-dev.svc.cluster.local:8080 resolve;       keepalive 16; }
+    upstream cuentas        { zone up_cuentas 64k;        server cuentas.nubebank-dev.svc.cluster.local:8080 resolve;        keepalive 16; }
+    upstream transferencias { zone up_transferencias 64k; server transferencias.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 16; }
 
     server {
       listen 8080;
@@ -125,7 +140,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "2"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "3"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       securityContext:
         runAsNonRoot: true
@@ -136,11 +151,17 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+          env:
+            # Pide al entrypoint que exporte NGINX_LOCAL_RESOLVERS (DNS del pod).
+            - name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS
+              value: "1"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
           volumeMounts:
-            - name: conf
+            - name: plantillas          # ConfigMap con la plantilla (solo lectura)
+              mountPath: /etc/nginx/templates
+            - name: conf-generada       # donde el entrypoint escribe la config final
               mountPath: /etc/nginx/conf.d
           readinessProbe:
             httpGet: { path: /gateway/salud, port: http }
@@ -152,9 +173,11 @@ spec:
             requests: { cpu: 50m, memory: 32Mi }
             limits: { cpu: 300m, memory: 128Mi }
       volumes:
-        - name: conf
+        - name: plantillas
           configMap:
             name: gateway-conf
+        - name: conf-generada
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
