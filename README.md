@@ -124,7 +124,7 @@ Todo entra por **un solo punto**: `https://api-nubebank-dev.apps-crc.testing`
 Usuarios de prueba (contraseñas aleatorias, guardadas solo en el clúster):
 
 ```powershell
-oc get secret keycloak-realm-secretos -n nubebank-iam -o go-template='{{range $k,$v := .data}}{{if eq (printf "%.5s" $k) "PASS_"}}{{$k}}={{$v | base64decode}}{{"\n"}}{{end}}{{end}}'
+$s = (oc get secret keycloak-realm-secretos -n nubebank-iam -o json | ConvertFrom-Json).data; foreach ($k in 'PASS_VALENTINA','PASS_MATIAS','PASS_EVA') { "$k = " + [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s.$k)) }
 ```
 
 `valentina` y `matias` (clientes), `eva.ejecutiva` (ejecutiva).
