@@ -16,6 +16,7 @@ const express = require("express");
 const crypto = require("crypto");
 const os = require("os");
 const { MongoClient, ObjectId } = require("mongodb");
+const { autenticar, exigirRol, tieneRol } = require("./auth");
 
 // ---------- Configuración (viene de ConfigMap y Secret) ----------
 const cfg = {
@@ -139,7 +140,14 @@ app.get("/salud/listo", async (req, res) => {
   }
 });
 
-app.get("/api/info", (req, res) => res.json({ servicio: "clientes", version: "1.0.0", pod: os.hostname() }));
+app.get("/api/info", (req, res) => res.json({ servicio: "clientes", version: "1.1.0", pod: os.hostname() }));
+
+// Desde aquí, TODA ruta de clientes exige un token válido.
+// Permisos:
+//   ejecutivo -> todo (back-office)
+//   servicio  -> consultar un cliente (lo usa Cuentas al abrir una cuenta)
+//   cliente   -> consultar SOLO su propia ficha
+app.use("/api/clientes", autenticar);
 
 function requiereBd(req, res, next) {
   if (!clientes) return res.status(503).json({ error: "Base de datos no disponible" });
@@ -147,7 +155,7 @@ function requiereBd(req, res, next) {
 }
 
 // LISTAR / BUSCAR: GET /api/clientes?q=texto&estado=ACTIVO
-app.get("/api/clientes", requiereBd, async (req, res) => {
+app.get("/api/clientes", exigirRol("ejecutivo"), requiereBd, async (req, res) => {
   const filtro = {};
   if (req.query.estado) filtro.estado = String(req.query.estado).toUpperCase();
   if (req.query.q) {
@@ -160,14 +168,19 @@ app.get("/api/clientes", requiereBd, async (req, res) => {
 });
 
 // CONSULTAR UNO: por id de Mongo o por número de cliente (CLI-XXXXXXXX)
-app.get("/api/clientes/:id", requiereBd, async (req, res) => {
+app.get("/api/clientes/:id", exigirRol("ejecutivo", "servicio", "cliente"), requiereBd, async (req, res) => {
   const c = await clientes.findOne(filtroId(req.params.id));
-  if (!c) return res.status(404).json({ error: "Cliente no encontrado" });
+  // Un cliente que pide la ficha de OTRO recibe 404 (no 403): así no puede
+  // averiguar qué números de cliente existen (enumeración).
+  const esPropio = c && c.numeroCliente === req.usuario.numeroCliente;
+  if (!c || (!tieneRol(req, "ejecutivo", "servicio") && !esPropio)) {
+    return res.status(404).json({ error: "Cliente no encontrado" });
+  }
   res.json(vista(c));
 });
 
 // ALTA: POST /api/clientes
-app.post("/api/clientes", requiereBd, async (req, res) => {
+app.post("/api/clientes", exigirRol("ejecutivo"), requiereBd, async (req, res) => {
   const { errores, datos } = validarCliente(req.body || {});
   if (errores.length) return res.status(400).json({ error: "Datos inválidos", detalles: errores });
   const nuevo = {
@@ -188,7 +201,7 @@ app.post("/api/clientes", requiereBd, async (req, res) => {
 });
 
 // MODIFICAR: PATCH /api/clientes/:id (solo los campos enviados)
-app.patch("/api/clientes/:id", requiereBd, async (req, res) => {
+app.patch("/api/clientes/:id", exigirRol("ejecutivo"), requiereBd, async (req, res) => {
   const { errores, datos } = validarCliente(req.body || {}, true);
   if (errores.length) return res.status(400).json({ error: "Datos inválidos", detalles: errores });
   if (!Object.keys(datos).length) return res.status(400).json({ error: "Nada que modificar" });
@@ -208,7 +221,7 @@ app.patch("/api/clientes/:id", requiereBd, async (req, res) => {
 
 // BAJA (borrado lógico): DELETE /api/clientes/:id
 // En banca hay obligación legal de conservar datos por años: se marca INACTIVO.
-app.delete("/api/clientes/:id", requiereBd, async (req, res) => {
+app.delete("/api/clientes/:id", exigirRol("ejecutivo"), requiereBd, async (req, res) => {
   const r = await clientes.findOneAndUpdate(
     { ...filtroId(req.params.id), estado: "ACTIVO" },
     { $set: { estado: "INACTIVO", fechaBaja: new Date() } },

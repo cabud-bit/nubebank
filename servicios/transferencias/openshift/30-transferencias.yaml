@@ -49,6 +49,10 @@ spec:
         app.kubernetes.io/component: api
         app.kubernetes.io/part-of: nubebank
     spec:
+      # Identidad propia en Kubernetes. No llama a la API de Kubernetes, así que
+      # no se monta su token: si alguien compromete el pod, no obtiene credenciales.
+      serviceAccountName: transferencias
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile: { type: RuntimeDefault }
@@ -68,6 +72,11 @@ spec:
               valueFrom: { secretKeyRef: { name: postgresql-transferencias-credenciales, key: database-password } }
             - name: PGDATABASE
               valueFrom: { secretKeyRef: { name: postgresql-transferencias-credenciales, key: database-name } }
+            # Identidad OIDC del servicio (client credentials) para llamar a otros servicios.
+            - name: OIDC_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: oidc-svc-transferencias, key: client-id } }
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: oidc-svc-transferencias, key: client-secret } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

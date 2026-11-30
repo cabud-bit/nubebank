@@ -1,0 +1,172 @@
+{
+  "realm": "nubebank",
+  "displayName": "NubeBank",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "passwordPolicy": "length(10) and notUsername",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      { "name": "cliente", "description": "Cliente de NubeBank: ve y opera solo sus propias cuentas" },
+      { "name": "ejecutivo", "description": "Ejecutivo del banco: back-office de clientes y cuentas" },
+      { "name": "servicio", "description": "Identidad de un microservicio (llamadas servicio a servicio)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "banca-web",
+      "name": "NubeBank web (portal y back-offices)",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["https://api-nubebank-dev.apps-crc.testing/*"],
+      "webOrigins": ["https://api-nubebank-dev.apps-crc.testing"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://api-nubebank-dev.apps-crc.testing/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audiencia-nubebank-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "nubebank-api", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "numeroCliente",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "numeroCliente", "claim.name": "numeroCliente", "jsonType.label": "String",
+            "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "pruebas-cli",
+      "name": "SOLO DESARROLLO: obtener tokens desde scripts (password grant)",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audiencia-nubebank-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "nubebank-api", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "numeroCliente",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "numeroCliente", "claim.name": "numeroCliente", "jsonType.label": "String",
+            "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "svc-transferencias",
+      "name": "Identidad del servicio Transferencias",
+      "publicClient": false,
+      "secret": "${SVC_TRANSFERENCIAS_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audiencia-nubebank-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "nubebank-api", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    },
+    {
+      "clientId": "svc-cuentas",
+      "name": "Identidad del servicio Cuentas",
+      "publicClient": false,
+      "secret": "${SVC_CUENTAS_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audiencia-nubebank-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "nubebank-api", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "valentina",
+      "enabled": true,
+      "email": "valentina.rojas@ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Valentina",
+      "lastName": "Rojas",
+      "attributes": { "numeroCliente": ["CLI-304E54AB"] },
+      "credentials": [{ "type": "password", "value": "${PASS_VALENTINA}", "temporary": false }],
+      "realmRoles": ["cliente"]
+    },
+    {
+      "username": "matias",
+      "enabled": true,
+      "email": "matias.gonzalez@ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Matías",
+      "lastName": "González",
+      "attributes": { "numeroCliente": ["CLI-DFC58CFC"] },
+      "credentials": [{ "type": "password", "value": "${PASS_MATIAS}", "temporary": false }],
+      "realmRoles": ["cliente"]
+    },
+    {
+      "username": "eva.ejecutiva",
+      "enabled": true,
+      "email": "eva@nubebank.ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Eva",
+      "lastName": "Ejecutiva",
+      "credentials": [{ "type": "password", "value": "${PASS_EVA}", "temporary": false }],
+      "realmRoles": ["ejecutivo"]
+    },
+    {
+      "username": "service-account-svc-transferencias",
+      "enabled": true,
+      "serviceAccountClientId": "svc-transferencias",
+      "realmRoles": ["servicio"]
+    },
+    {
+      "username": "service-account-svc-cuentas",
+      "enabled": true,
+      "serviceAccountClientId": "svc-cuentas",
+      "realmRoles": ["servicio"]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"Usuario\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"Email\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"Nombre\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"Apellido\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"numeroCliente\",\"displayName\":\"N° de cliente\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -11,6 +11,7 @@ const os = require("os");
 const { pool, migrar } = require("./db");
 const { avanzar, TERMINALES } = require("./saga");
 const cuentas = require("./cuentas-api");
+const { autenticar, exigirRol, tieneRol } = require("./auth");
 
 const cfg = {
   port: Number(process.env.PORT || 8080),
@@ -44,7 +45,7 @@ async function iniciarBd() {
 
 const vista = (t, eventos) => ({
   id: t.id, cuentaOrigen: t.cuenta_origen, cuentaDestino: t.cuenta_destino, monto: t.monto, moneda: t.moneda,
-  descripcion: t.descripcion, estado: t.estado, motivo: t.motivo, intentos: t.intentos,
+  descripcion: t.descripcion, estado: t.estado, motivo: t.motivo, intentos: t.intentos, iniciadaPor: t.iniciada_por,
   creada: t.creada, actualizada: t.actualizada,
   ...(eventos ? { eventos: eventos.map((e) => ({ estado: e.estado, detalle: e.detalle, pod: e.pod, fecha: e.fecha })) } : {}),
 });
@@ -81,18 +82,39 @@ app.get("/salud/listo", async (req, res) => {
 });
 
 app.get("/api/transferencias/info", (req, res) =>
-  res.json({ servicio: "transferencias", version: "1.0.0", pod: os.hostname(), pausaCaosMs: Number(process.env.CAOS_PAUSA_MS || 0) }));
+  res.json({ servicio: "transferencias", version: "1.1.0", pod: os.hostname(), pausaCaosMs: Number(process.env.CAOS_PAUSA_MS || 0) }));
+
+// Desde aquí todo exige token. Permisos:
+//   ejecutivo -> ver todas y transferir desde cualquier cuenta
+//   cliente   -> ver las transferencias de SUS cuentas y transferir SOLO desde ellas
+app.use("/api/transferencias", autenticar, exigirRol("cliente", "ejecutivo"));
 
 app.use("/api", (req, res, next) => {
   if (!bdLista) return res.status(503).json({ error: "Base de datos no disponible" });
   next();
 });
 
+// Cuentas del usuario (null = puede ver todas). Se pregunta a Cuentas, que es
+// la fuente de verdad de "qué cuenta es de quién".
+async function cuentasDelUsuario(req) {
+  if (tieneRol(req, "ejecutivo")) return null;
+  if (!req.usuario.numeroCliente) return [];
+  try {
+    const lista = await cuentas.cuentasDeCliente(req.usuario.numeroCliente, req.id);
+    return lista.map((c) => c.numeroCuenta);
+  } catch (err) {
+    throw new ErrorNegocio(503, "El servicio de Cuentas no está disponible, intenta más tarde");
+  }
+}
+
 // LISTAR: GET /api/transferencias?cuenta=NB...
 app.get("/api/transferencias", async (req, res) => {
+  const propias = await cuentasDelUsuario(req);
   const params = [];
-  let where = "";
-  if (req.query.cuenta) { params.push(String(req.query.cuenta)); where = "WHERE cuenta_origen = $1 OR cuenta_destino = $1"; }
+  const cond = [];
+  if (propias) { params.push(propias); cond.push(`(cuenta_origen = ANY($${params.length}) OR cuenta_destino = ANY($${params.length}))`); }
+  if (req.query.cuenta) { params.push(String(req.query.cuenta)); cond.push(`(cuenta_origen = $${params.length} OR cuenta_destino = $${params.length})`); }
+  const where = cond.length ? "WHERE " + cond.join(" AND ") : "";
   const r = await pool.query(`SELECT * FROM transferencias ${where} ORDER BY creada DESC LIMIT 50`, params);
   res.json(r.rows.map((t) => vista(t)));
 });
@@ -102,6 +124,10 @@ app.get("/api/transferencias/:id", async (req, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new ErrorNegocio(400, "id inválido");
   const t = await pool.query("SELECT * FROM transferencias WHERE id = $1", [req.params.id]);
   if (!t.rowCount) throw new ErrorNegocio(404, "Transferencia no encontrada");
+  const propias = await cuentasDelUsuario(req);
+  if (propias && !propias.includes(t.rows[0].cuenta_origen) && !propias.includes(t.rows[0].cuenta_destino)) {
+    throw new ErrorNegocio(404, "Transferencia no encontrada");
+  }
   const ev = await pool.query("SELECT * FROM transferencia_eventos WHERE transferencia_id = $1 ORDER BY id", [req.params.id]);
   res.json(vista(t.rows[0], ev.rows));
 });
@@ -141,6 +167,13 @@ app.post("/api/transferencias", async (req, res) => {
     if (err.status === 404) throw new ErrorNegocio(422, "La cuenta de origen o destino no existe");
     throw err;
   }
+  // AUTORIZACIÓN de negocio: un cliente solo transfiere desde SUS cuentas.
+  // (Sin esta línea, cualquiera con sesión podría vaciar la cuenta de otro:
+  //  el clásico fallo "IDOR / Broken Object Level Authorization", el nº 1 del OWASP API Top 10.)
+  if (!tieneRol(req, "ejecutivo") && co.clienteId !== req.usuario.numeroCliente) {
+    log("warn", "intento de transferir desde cuenta ajena", { requestId: req.id, usuario: req.usuario.nombre, origen });
+    throw new ErrorNegocio(403, "La cuenta de origen no te pertenece");
+  }
   if (co.estado !== "ACTIVA") throw new ErrorNegocio(422, `La cuenta de origen está ${co.estado}`);
   if (cd.estado !== "ACTIVA") throw new ErrorNegocio(422, `La cuenta de destino está ${cd.estado}`);
   if (co.moneda !== cd.moneda) throw new ErrorNegocio(422, `Monedas distintas (${co.moneda} → ${cd.moneda}); NubeBank aún no hace cambio de divisa`);
@@ -151,14 +184,14 @@ app.post("/api/transferencias", async (req, res) => {
   try {
     const r = await pool.query(
       `WITH ins AS (
-         INSERT INTO transferencias (id, clave_idempotencia, cuenta_origen, cuenta_destino, monto, moneda, descripcion, estado, request_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDIENTE',$8) RETURNING *
+         INSERT INTO transferencias (id, clave_idempotencia, cuenta_origen, cuenta_destino, monto, moneda, descripcion, estado, request_id, iniciada_por)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDIENTE',$8,$10) RETURNING *
        ), ev AS (
          INSERT INTO transferencia_eventos (transferencia_id, estado, detalle, pod)
          SELECT id, 'PENDIENTE', 'Transferencia registrada', $9 FROM ins
        )
        SELECT * FROM ins`,
-      [crypto.randomUUID(), clave, origen, destino, monto, co.moneda, descripcion, req.id, os.hostname()]);
+      [crypto.randomUUID(), clave, origen, destino, monto, co.moneda, descripcion, req.id, os.hostname(), req.usuario.nombre]);
     t = r.rows[0];
   } catch (err) {
     if (err.code === "23505" && clave) { // otra petición con la misma clave ganó la carrera

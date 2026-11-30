@@ -1,6 +1,6 @@
 {
   "name": "nubebank-clientes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "NubeBank (ficticio) - microservicio de Clientes",
   "main": "src/server.js",
   "private": true,
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "express": "5.1.0",
-    "mongodb": "6.12.0"
+    "mongodb": "6.12.0",
+    "jose": "5.9.6"
   }
 }

@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS transferencia_eventos (
   fecha             TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_eventos_transf ON transferencia_eventos (transferencia_id, id);
+
+-- Fase 4: quién inició la transferencia (auditoría). Migración aditiva:
+-- se agrega sin romper filas existentes (quedan en NULL).
+ALTER TABLE transferencias ADD COLUMN IF NOT EXISTS iniciada_por TEXT;
 `;
 
 async function migrar() {

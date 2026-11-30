@@ -67,6 +67,10 @@ data:
     upstream clientes       { zone up_clientes 64k;       server clientes.nubebank-dev.svc.cluster.local:8080 resolve;       keepalive 16; }
     upstream cuentas        { zone up_cuentas 64k;        server cuentas.nubebank-dev.svc.cluster.local:8080 resolve;        keepalive 16; }
     upstream transferencias { zone up_transferencias 64k; server transferencias.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 16; }
+    upstream keycloak       { zone up_keycloak 64k;       server keycloak.nubebank-iam.svc.cluster.local:8080 resolve;       keepalive 8; }
+
+    # Límite más estricto para el login: frena ataques de fuerza bruta.
+    limit_req_zone $binary_remote_addr zone=login_por_ip:10m rate=2r/s;
 
     server {
       listen 8080;
@@ -110,6 +114,31 @@ data:
         default_type application/json;
         return 404 '{"error":"Ruta de API desconocida"}';
       }
+
+      # --- Identidad (Keycloak) ---
+      # La consola de administración NUNCA se expone a Internet.
+      location /auth/admin {
+        default_type application/json;
+        return 403 '{"error":"La administración de identidad no está expuesta públicamente"}';
+      }
+      location ~ ^/auth/realms/[^/]+/protocol/openid-connect/(token|auth) {
+        limit_req zone=login_por_ip burst=10 nodelay;
+        proxy_pass http://keycloak;
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+      }
+      location /auth/ {
+        proxy_pass http://keycloak;
+        proxy_buffer_size 128k;          # Keycloak envía cabeceras/cookies grandes
+        proxy_buffers 4 256k;
+      }
+
+      # --- Back-offices de ejecutivos (antes tenían Routes propias) ---
+      # La barra final en proxy_pass quita el prefijo: /backoffice/clientes/x -> /x
+      location /backoffice/clientes/ { proxy_pass http://clientes/; }
+      location /backoffice/cuentas/  { proxy_pass http://cuentas/; }
+      location = /backoffice/clientes { return 301 /backoffice/clientes/; }
+      location = /backoffice/cuentas  { return 301 /backoffice/cuentas/; }
       location / {
         proxy_pass http://transferencias;
       }
@@ -140,7 +169,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "3"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "4"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       securityContext:
         runAsNonRoot: true

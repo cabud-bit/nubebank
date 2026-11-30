@@ -17,8 +17,19 @@ class ErrorTransitorio extends Error {
   constructor(mensaje) { super(mensaje); this.transitorio = true; }
 }
 
+const { tokenDeServicio } = require("./auth");
+
 async function llamar(metodo, ruta, { body, clave, requestId } = {}) {
-  const headers = { "X-Request-Id": requestId || "" };
+  // Transferencias llama a Cuentas con SU identidad de servicio (svc-transferencias),
+  // no con el token del usuario: depositar en la cuenta destino (ajena) es algo
+  // que el usuario no puede hacer, pero el servicio sí, tras validar la operación.
+  let token;
+  try {
+    token = await tokenDeServicio();
+  } catch (err) {
+    throw new ErrorTransitorio(`Sin token de servicio: ${err.message}`);
+  }
+  const headers = { "X-Request-Id": requestId || "", Authorization: `Bearer ${token}` };
   if (body) headers["Content-Type"] = "application/json";
   if (clave) headers["Idempotency-Key"] = clave;
   let r;
@@ -40,6 +51,8 @@ module.exports = {
   ErrorDefinitivo,
   ErrorTransitorio,
   obtenerCuenta: (numero, requestId) => llamar("GET", `/api/cuentas/${encodeURIComponent(numero)}`, { requestId }),
+  cuentasDeCliente: (clienteId, requestId) =>
+    llamar("GET", `/api/cuentas?clienteId=${encodeURIComponent(clienteId)}`, { requestId }),
   retirar: (numero, monto, descripcion, clave, requestId) =>
     llamar("POST", `/api/cuentas/${encodeURIComponent(numero)}/retiros`, { body: { monto, descripcion }, clave, requestId }),
   depositar: (numero, monto, descripcion, clave, requestId) =>

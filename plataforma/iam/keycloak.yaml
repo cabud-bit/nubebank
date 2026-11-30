@@ -1,0 +1,136 @@
+# =====================================================================
+#  Keycloak: el proveedor de IDENTIDAD de NubeBank (OIDC / OAuth 2.0)
+# =====================================================================
+# Vive en su propio proyecto (nubebank-iam): la identidad es una pieza de
+# plataforma, compartida por todos los servicios y con otro ciclo de vida.
+#
+# - Los usuarios inician sesión AQUÍ (nunca en los microservicios).
+# - Keycloak emite tokens JWT firmados; cada servicio verifica la firma
+#   con las claves públicas de Keycloak (JWKS) sin tener que llamarlo
+#   en cada petición.
+# - Se publica a través del gateway en https://api-nubebank-dev.apps-crc.testing/auth
+#   (mismo dominio que la app: sin CORS y un solo certificado).
+#   La consola de administración NO se publica: solo por port-forward.
+#
+# Requiere (contraseñas y secretos generados al instalar, nunca en Git):
+#   Secret keycloak-admin           -> username, password
+#   Secret keycloak-realm-secretos  -> PASS_VALENTINA, PASS_MATIAS, PASS_EVA,
+#                                      SVC_TRANSFERENCIAS_SECRET, SVC_CUENTAS_SECRET
+#   ConfigMap keycloak-realm        -> realm-nubebank.json (con ${PLACEHOLDERS})
+#
+# Nota: "start-dev" + base de datos en archivo es para aprender. En producción:
+# Red Hat build of Keycloak Operator, "start" con PostgreSQL y varias réplicas.
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keycloak-datos
+  namespace: nubebank-iam
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/part-of: nubebank
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak
+  namespace: nubebank-iam
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: nubebank-iam
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: identidad
+    app.kubernetes.io/part-of: nubebank
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+        app.kubernetes.io/component: identidad
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      serviceAccountName: keycloak
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.1.4
+          args: ["start-dev", "--import-realm"]
+          ports:
+            - { containerPort: 8080, name: http }
+            - { containerPort: 9000, name: management }
+          env:
+            - { name: KC_HTTP_ENABLED, value: "true" }
+            - { name: KC_HTTP_RELATIVE_PATH, value: /auth }
+            # URL pública: es el "issuer" (iss) que llevarán los tokens.
+            - { name: KC_HOSTNAME, value: "https://api-nubebank-dev.apps-crc.testing/auth" }
+            # Consola de administración solo en localhost (vía port-forward).
+            - { name: KC_HOSTNAME_ADMIN, value: "http://localhost:8180/auth" }
+            # Los servicios hablan con Keycloak por la red interna.
+            - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true" }
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_HEALTH_ENABLED, value: "true" }
+            - { name: KC_DB, value: dev-file }
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom: { secretKeyRef: { name: keycloak-admin, key: username } }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: keycloak-admin, key: password } }
+          envFrom:
+            # Rellena los ${PLACEHOLDERS} del realm al importarlo.
+            - secretRef: { name: keycloak-realm-secretos }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: datos, mountPath: /opt/keycloak/data }
+            - { name: realm, mountPath: /opt/keycloak/data/import, readOnly: true }
+          startupProbe:
+            httpGet: { path: /auth/health/started, port: management }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /auth/health/ready, port: management }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /auth/health/live, port: management }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 300m, memory: 768Mi }
+            limits: { cpu: "2", memory: 1536Mi }
+      volumes:
+        - name: datos
+          persistentVolumeClaim: { claimName: keycloak-datos }
+        - name: realm
+          configMap: { name: keycloak-realm }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: nubebank-iam
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: keycloak
+  ports:
+    - { name: http, port: 8080, targetPort: http }

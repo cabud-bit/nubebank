@@ -1,0 +1,168 @@
+# =====================================================================
+#  NetworkPolicies: "firewall" entre pods (confianza cero en la red)
+# =====================================================================
+# Sin políticas, en Kubernetes TODO pod puede hablar con TODO pod, incluso de
+# otros proyectos. Si un atacante compromete un pod cualquiera, llega directo
+# a PostgreSQL de Cuentas.
+#
+# Estrategia: 1) denegar todo el tráfico de ENTRADA por defecto,
+#             2) abrir solo los caminos que la arquitectura necesita:
+#
+#   Router OpenShift ──► gateway ──► clientes, cuentas, transferencias
+#   transferencias ──► cuentas ──► clientes
+#   clientes ──► mongodb-clientes
+#   cuentas, backup-cuentas ──► postgresql-cuentas
+#   transferencias ──► postgresql-transferencias
+#
+# (Solo controlamos INGRESS. Controlar también EGRESS —a dónde puede salir
+#  cada pod, p. ej. que nadie hable con Internet— es el siguiente nivel.)
+# Las sondas (probes) del kubelet no se ven afectadas.
+
+# 1) Denegar toda entrada por defecto
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: nubebank-dev
+spec:
+  podSelector: {}          # todos los pods del proyecto
+  policyTypes: [Ingress]   # sin reglas "ingress" = nada entra
+---
+# 2) Gateway: lo único que recibe tráfico desde fuera (router de OpenShift)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-router-a-gateway
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { policy-group.network.openshift.io/ingress: "" }
+        - namespaceSelector:          # en CRC el router corre en la red del host
+            matchLabels: { policy-group.network.openshift.io/host-network: "" }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# 3) Clientes: desde el gateway y desde cuentas
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-clientes
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: clientes }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: cuentas } }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# 4) Cuentas: desde el gateway y desde transferencias
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-cuentas
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: cuentas }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: transferencias } }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# 5) Transferencias: solo desde el gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-transferencias
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: transferencias }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# 6) Bases de datos: cada una SOLO desde su servicio dueño
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-mongodb-clientes
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mongodb-clientes }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: clientes } }
+      ports: [{ port: 27017, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-postgresql-cuentas
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: postgresql-cuentas }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: cuentas } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: backup-cuentas } }
+      ports: [{ port: 5432, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-postgresql-transferencias
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: postgresql-transferencias }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: transferencias } }
+      ports: [{ port: 5432, protocol: TCP }]
+---
+# 7) Keycloak (otro proyecto): solo desde el gateway (login) y los servicios (JWKS/tokens)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: nubebank-iam
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-nubebank-a-keycloak
+  namespace: nubebank-iam
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: keycloak }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: nubebank-dev }
+          podSelector:                # AND: de ese proyecto Y con una de estas etiquetas
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [gateway, clientes, cuentas, transferencias]
+      ports: [{ port: 8080, protocol: TCP }]

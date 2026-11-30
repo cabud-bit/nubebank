@@ -48,6 +48,10 @@ spec:
         app.kubernetes.io/component: api
         app.kubernetes.io/part-of: nubebank
     spec:
+      # Identidad propia en Kubernetes. No llama a la API de Kubernetes, así que
+      # no se monta su token: si alguien compromete el pod, no obtiene credenciales.
+      serviceAccountName: cuentas
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile: { type: RuntimeDefault }
@@ -67,6 +71,11 @@ spec:
               valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-password } }
             - name: PGDATABASE
               valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-name } }
+            # Identidad OIDC del servicio (client credentials) para llamar a otros servicios.
+            - name: OIDC_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: oidc-svc-cuentas, key: client-id } }
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: oidc-svc-cuentas, key: client-secret } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
@@ -102,16 +111,6 @@ spec:
       port: 8080
       targetPort: http
 ---
-apiVersion: route.openshift.io/v1
-kind: Route
-metadata:
-  name: cuentas
-  labels:
-    app.kubernetes.io/name: cuentas
-    app.kubernetes.io/part-of: nubebank
-spec:
-  to: { kind: Service, name: cuentas }
-  port: { targetPort: http }
-  tls:
-    termination: edge
-    insecureEdgeTerminationPolicy: Redirect
+# (Fase 4) Sin Route propia: se accede SOLO a través del API Gateway.
+#   API:          https://api-nubebank-dev.apps-crc.testing/api/cuentas
+#   Back-office:  https://api-nubebank-dev.apps-crc.testing/backoffice/cuentas/

@@ -48,6 +48,10 @@ spec:
         app.kubernetes.io/component: api
         app.kubernetes.io/part-of: nubebank
     spec:
+      # Identidad propia en Kubernetes. No llama a la API de Kubernetes, así que
+      # no se monta su token: si alguien compromete el pod, no obtiene credenciales.
+      serviceAccountName: clientes
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -109,21 +113,6 @@ spec:
       port: 8080
       targetPort: http
 ---
-# Route con TLS: el tráfico desde el navegador va cifrado (HTTPS).
-# "edge" = el router de OpenShift termina el TLS; "Redirect" = http -> https.
-apiVersion: route.openshift.io/v1
-kind: Route
-metadata:
-  name: clientes
-  labels:
-    app.kubernetes.io/name: clientes
-    app.kubernetes.io/part-of: nubebank
-spec:
-  to:
-    kind: Service
-    name: clientes
-  port:
-    targetPort: http
-  tls:
-    termination: edge
-    insecureEdgeTerminationPolicy: Redirect
+# (Fase 4) Sin Route propia: se accede SOLO a través del API Gateway.
+#   API:          https://api-nubebank-dev.apps-crc.testing/api/clientes
+#   Back-office:  https://api-nubebank-dev.apps-crc.testing/backoffice/clientes/

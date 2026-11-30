@@ -1,6 +1,6 @@
 {
   "name": "nubebank-cuentas",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "NubeBank (ficticio) - microservicio de Cuentas (PostgreSQL)",
   "main": "src/server.js",
   "private": true,
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "express": "5.1.0",
-    "pg": "8.13.1"
+    "pg": "8.13.1",
+    "jose": "5.9.6"
   }
 }

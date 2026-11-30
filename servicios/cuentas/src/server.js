@@ -11,6 +11,7 @@ const express = require("express");
 const crypto = require("crypto");
 const os = require("os");
 const { pool, migrar, enTransaccion } = require("./db");
+const { autenticar, exigirRol, tieneRol, tokenDeServicio } = require("./auth");
 
 const cfg = {
   port: Number(process.env.PORT || 8080),
@@ -52,7 +53,10 @@ async function obtenerCliente(id, requestId) {
   let r;
   try {
     r = await fetch(`${cfg.clientesUrl}/api/clientes/${encodeURIComponent(id)}`, {
-      headers: { "X-Request-Id": requestId },   // el mismo id viaja entre servicios
+      headers: {
+        "X-Request-Id": requestId,                         // el mismo id viaja entre servicios
+        Authorization: `Bearer ${await tokenDeServicio()}`, // Cuentas se identifica como "svc-cuentas"
+      },
       signal: AbortSignal.timeout(2000),
     });
   } catch (err) {
@@ -113,31 +117,53 @@ app.get("/salud/listo", async (req, res) => {
 });
 
 app.get("/api/info", (req, res) =>
-  res.json({ servicio: "cuentas", version: "1.1.0", pod: os.hostname(), demoInseguro: cfg.demoInseguro }));
+  res.json({ servicio: "cuentas", version: "1.2.0", pod: os.hostname(), demoInseguro: cfg.demoInseguro }));
+
+// Desde aquí, toda la API exige token. Permisos:
+//   ejecutivo -> todo (back-office)
+//   servicio  -> consultar cuentas y aplicar depósitos/retiros (lo usa Transferencias)
+//   cliente   -> ver SOLO sus cuentas y movimientos (no mueve dinero directamente:
+//                para eso usa Transferencias, que valida que la cuenta sea suya)
+app.use("/api", autenticar);
 
 app.use("/api", (req, res, next) => {
   if (!bdLista) return res.status(503).json({ error: "Base de datos no disponible" });
   next();
 });
 
+// Lee la cuenta y verifica que el usuario pueda verla. A un cliente que pide
+// una cuenta ajena se le responde 404 (no revelamos que existe).
+async function cuentaVisible(req) {
+  const r = await pool.query("SELECT * FROM cuentas WHERE numero_cuenta = $1", [req.params.numero]);
+  const c = r.rows[0];
+  if (!c) return null;
+  if (tieneRol(req, "ejecutivo", "servicio")) return c;
+  return c.cliente_id === req.usuario.numeroCliente ? c : null;
+}
+
 // LISTAR: GET /api/cuentas?clienteId=CLI-XXXX
 app.get("/api/cuentas", async (req, res) => {
-  const params = [];
-  let where = "";
-  if (req.query.clienteId) { params.push(String(req.query.clienteId)); where = "WHERE cliente_id = $1"; }
+  let clienteId = req.query.clienteId ? String(req.query.clienteId) : null;
+  if (!tieneRol(req, "ejecutivo", "servicio")) {
+    // Un cliente solo puede listar las suyas, diga lo que diga el parámetro.
+    if (!req.usuario.numeroCliente) return res.json([]);
+    clienteId = req.usuario.numeroCliente;
+  }
+  const params = clienteId ? [clienteId] : [];
+  const where = clienteId ? "WHERE cliente_id = $1" : "";
   const r = await pool.query(`SELECT * FROM cuentas ${where} ORDER BY fecha_apertura DESC LIMIT 200`, params);
   res.json(r.rows.map(vistaCuenta));
 });
 
 // CONSULTAR UNA
 app.get("/api/cuentas/:numero", async (req, res) => {
-  const r = await pool.query("SELECT * FROM cuentas WHERE numero_cuenta = $1", [req.params.numero]);
-  if (!r.rowCount) return res.status(404).json({ error: "Cuenta no encontrada" });
-  res.json(vistaCuenta(r.rows[0]));
+  const c = await cuentaVisible(req);
+  if (!c) return res.status(404).json({ error: "Cuenta no encontrada" });
+  res.json(vistaCuenta(c));
 });
 
 // ABRIR CUENTA: POST /api/cuentas { clienteId, tipo, moneda }
-app.post("/api/cuentas", async (req, res) => {
+app.post("/api/cuentas", exigirRol("ejecutivo"), async (req, res) => {
   const { clienteId, tipo = "VISTA", moneda = "CLP" } = req.body || {};
   if (!clienteId) throw new ErrorNegocio(400, "clienteId es obligatorio");
   if (!["CORRIENTE", "VISTA", "AHORRO"].includes(tipo)) throw new ErrorNegocio(400, "tipo debe ser CORRIENTE, VISTA o AHORRO");
@@ -166,7 +192,7 @@ app.post("/api/cuentas", async (req, res) => {
 
 // BLOQUEAR / DESBLOQUEAR: PATCH /api/cuentas/:numero/estado { estado: "BLOQUEADA" | "ACTIVA" }
 // Una cuenta bloqueada no acepta depósitos ni retiros (ej.: sospecha de fraude).
-app.patch("/api/cuentas/:numero/estado", async (req, res) => {
+app.patch("/api/cuentas/:numero/estado", exigirRol("ejecutivo"), async (req, res) => {
   const estado = req.body?.estado;
   if (!["ACTIVA", "BLOQUEADA"].includes(estado)) throw new ErrorNegocio(400, "estado debe ser ACTIVA o BLOQUEADA");
   const r = await pool.query(
@@ -179,6 +205,7 @@ app.patch("/api/cuentas/:numero/estado", async (req, res) => {
 
 // MOVIMIENTOS DE UNA CUENTA
 app.get("/api/cuentas/:numero/movimientos", async (req, res) => {
+  if (!(await cuentaVisible(req))) return res.status(404).json({ error: "Cuenta no encontrada" });
   const r = await pool.query(
     `SELECT m.*, c.numero_cuenta FROM movimientos m JOIN cuentas c ON c.id = m.cuenta_id
      WHERE c.numero_cuenta = $1 ORDER BY m.id DESC LIMIT 100`, [req.params.numero]);
@@ -251,8 +278,9 @@ function rutaMovimiento(tipo) {
     res.status(repetido ? 200 : 201).set("Idempotent-Replay", String(repetido)).json(vistaMov(mov));
   };
 }
-app.post("/api/cuentas/:numero/depositos", rutaMovimiento("DEPOSITO"));
-app.post("/api/cuentas/:numero/retiros", rutaMovimiento("RETIRO"));
+// Mover dinero directamente: solo ejecutivos (caja) y servicios internos.
+app.post("/api/cuentas/:numero/depositos", exigirRol("ejecutivo", "servicio"), rutaMovimiento("DEPOSITO"));
+app.post("/api/cuentas/:numero/retiros", exigirRol("ejecutivo", "servicio"), rutaMovimiento("RETIRO"));
 
 // ---------- ⚠️ ANTIPATRÓN, solo para el experimento de la fase 2 ----------
 // "Leer saldo -> calcular en JavaScript -> escribir saldo", sin transacción

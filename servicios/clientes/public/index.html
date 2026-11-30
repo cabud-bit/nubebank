@@ -54,7 +54,7 @@
 <body>
   <header>
     <h1>🏦 NubeBank <span>· Back-office de Clientes</span></h1>
-    <div class="tag" id="info">Servicio: …</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="tag" id="info">…</span><span class="tag" id="usuario">…</span><button id="salir" type="button" style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:999px;padding:4px 12px;margin:0;cursor:pointer;font-size:.8rem">Salir</button></div>
   </header>
 
   <main>
@@ -104,7 +104,26 @@
   </main>
   <footer>Banco ficticio con fines de aprendizaje · datos inventados</footer>
 
-  <script>
+  <script type="module">
+    // ---------- Login con Keycloak (OIDC Authorization Code + PKCE) ----------
+    // La contraseña se escribe SOLO en la página de Keycloak, nunca aquí. Esta
+    // página recibe un token de acceso de corta duración (5 min) y lo envía en
+    // cada llamada a la API ("Authorization: Bearer ..."); keycloak-js lo renueva.
+    import Keycloak from "https://cdn.jsdelivr.net/npm/keycloak-js@26.1.4/+esm";
+    const kc = new Keycloak({ url: location.origin + "/auth", realm: "nubebank", clientId: "banca-web" });
+    await kc.init({ onLoad: "login-required", pkceMethod: "S256", checkLoginIframe: false });
+    const authHeader = async () => { await kc.updateToken(30); return { Authorization: "Bearer " + kc.token }; };
+    const ROLES = ["ejecutivo"];
+    document.getElementById("salir").onclick = () => kc.logout({ redirectUri: location.href });
+    document.getElementById("usuario").textContent =
+      kc.tokenParsed.preferred_username + (kc.tokenParsed.numeroCliente ? " · " + kc.tokenParsed.numeroCliente : "");
+    if (!ROLES.some((r) => kc.hasRealmRole(r))) {
+      const p = document.createElement("p");
+      p.style.padding = "24px";
+      p.textContent = `Tu usuario no tiene permiso para esta página (requiere rol: ${ROLES.join(" o ")}).`;
+      document.querySelector("main").replaceChildren(p);
+      throw new Error("sin permiso");
+    }
     const $ = (id) => document.getElementById(id);
     const campos = ["nombre", "apellido", "tipoDocumento", "numeroDocumento", "email", "telefono", "segmento"];
     let editando = null; // id del cliente en edición
@@ -114,7 +133,7 @@
     async function api(metodo, url, body) {
       const r = await fetch(url, {
         method: metodo,
-        headers: body ? { "Content-Type": "application/json" } : {},
+        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(await authHeader()) },
         body: body ? JSON.stringify(body) : undefined,
       });
       const data = r.status === 204 ? null : await r.json();
@@ -192,7 +211,7 @@
     let t; $("buscar").addEventListener("input", () => { clearTimeout(t); t = setTimeout(cargar, 250); });
     $("filtroEstado").addEventListener("change", cargar);
 
-    api("GET", "/api/info").then((i) => $("info").textContent = `${i.servicio} v${i.version} · pod ${i.pod}`).catch(() => {});
+    $("info").textContent = "Back-office";
     cargar();
   </script>
 </body>

@@ -18,7 +18,7 @@ nubebank/
 | 1. Fundamentos   | ✅ | Proyecto `nubebank-dev`, cuotas, servicio **Clientes** |
 | 2. Datos         | ✅ | **Cuentas** sobre PostgreSQL |
 | 3. Comunicación  | ✅ | **Transferencias** + API Gateway |
-| 4. Seguridad     | ⏳ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
+| 4. Seguridad     | ✅ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
 | 5. Eventos       | ⏳ | Kafka, Notificaciones, Auditoría |
 | 6. Operación     | ⏳ | Métricas, alertas, autoescalado |
 | 7. DevOps        | ⏳ | Pipelines y GitOps |
@@ -109,3 +109,50 @@ RECHAZADA                COMPENSANDO --reverso OK--> REVERSADA
 
 Caos controlado: `oc set env deploy/transferencias CAOS_PAUSA_MS=8000` pausa la saga entre débito y
 crédito (para bloquear la cuenta destino o matar el pod). Volver a la normalidad: `CAOS_PAUSA_MS-`.
+
+## Paso 5: Seguridad (Keycloak, permisos, NetworkPolicies)
+
+Todo entra por **un solo punto**: `https://api-nubebank-dev.apps-crc.testing`
+
+| Ruta | Qué es | Quién |
+|------|--------|-------|
+| `/` | Portal "Banca en línea" | rol `cliente` (o `ejecutivo`) |
+| `/backoffice/clientes/` | Back-office de clientes | rol `ejecutivo` |
+| `/backoffice/cuentas/` | Back-office de cuentas | rol `ejecutivo` |
+| `/auth/...` | Keycloak (login OIDC) | todos; `/auth/admin` bloqueado |
+
+Usuarios de prueba (contraseñas aleatorias, guardadas solo en el clúster):
+
+```powershell
+oc get secret keycloak-realm-secretos -n nubebank-iam -o go-template='{{range $k,$v := .data}}{{if eq (printf "%.5s" $k) "PASS_"}}{{$k}}={{$v | base64decode}}{{"\n"}}{{end}}{{end}}'
+```
+
+`valentina` y `matias` (clientes), `eva.ejecutiva` (ejecutiva).
+
+Consola de administración de Keycloak (solo local):
+
+```powershell
+oc port-forward svc/keycloak 8180:8080 -n nubebank-iam    # luego http://localhost:8180/auth/admin
+```
+
+Instalación desde cero:
+
+```powershell
+oc new-project nubebank-iam
+oc create secret generic keycloak-admin -n nubebank-iam --from-literal=username=admin --from-literal=password=<ALEATORIA>
+oc create secret generic keycloak-realm-secretos -n nubebank-iam --from-literal=PASS_VALENTINA=<...> --from-literal=PASS_MATIAS=<...> --from-literal=PASS_EVA=<...> --from-literal=SVC_TRANSFERENCIAS_SECRET=<X> --from-literal=SVC_CUENTAS_SECRET=<Y>
+oc create secret generic oidc-svc-transferencias -n nubebank-dev --from-literal=client-id=svc-transferencias --from-literal=client-secret=<X>
+oc create secret generic oidc-svc-cuentas -n nubebank-dev --from-literal=client-id=svc-cuentas --from-literal=client-secret=<Y>
+oc create configmap keycloak-realm -n nubebank-iam --from-file=realm-nubebank.json=plataforma/iam/realm-nubebank.json
+oc apply -f plataforma/iam/keycloak.yaml -f plataforma/04-serviceaccounts.yaml -f plataforma/05-networkpolicies.yaml
+```
+
+Matriz de permisos:
+
+| Operación | cliente | ejecutivo | servicio |
+|-----------|---------|-----------|----------|
+| Ver cuentas / movimientos | solo las suyas | todas | todas |
+| Depositar / retirar directo | ✘ | ✔ | ✔ |
+| Abrir / bloquear cuenta | ✘ | ✔ | ✘ |
+| Transferir | solo desde sus cuentas | desde cualquiera | — |
+| Clientes: listar / crear / editar | ✘ (solo ve su ficha) | ✔ | consultar uno |
