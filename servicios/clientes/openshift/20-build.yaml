@@ -1,0 +1,44 @@
+# =====================================================================
+#  Cómo se CONSTRUYE la imagen del servicio Clientes
+# =====================================================================
+# ImageStream: un "catálogo" de versiones de la imagen dentro de OpenShift.
+#   Cuando entra una imagen nueva, puede disparar un despliegue automático.
+# BuildConfig: la receta. Usa Source-to-Image (S2I) con Node.js 22:
+#   toma el código, corre "npm install" y genera la imagen.
+#
+# Por ahora el código se sube desde tu PC (source "Binary"):
+#   oc start-build clientes --from-dir=. --follow
+# En la fase 7 lo cambiaremos para que se construya solo desde GitHub.
+
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank
+spec:
+  source:
+    type: Binary
+  strategy:
+    type: Source
+    sourceStrategy:
+      from:
+        kind: ImageStreamTag
+        namespace: openshift
+        name: nodejs:22-ubi9
+  output:
+    to:
+      kind: ImageStreamTag
+      name: clientes:latest
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }

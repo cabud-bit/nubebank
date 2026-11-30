@@ -1,0 +1,102 @@
+# =====================================================================
+#  Base de datos PROPIA del servicio Clientes ("database per service")
+# =====================================================================
+# Solo el servicio Clientes se conecta aquí. Si mañana Cuentas necesita
+# datos de un cliente, llama a la API de Clientes, no a esta base.
+# Así cada equipo puede cambiar su esquema sin romper a los demás.
+#
+# Requiere antes el Secret (la contraseña NO va en Git):
+#   oc create secret generic mongodb-clientes-credenciales \
+#     --from-literal=username=admin --from-literal=password=<ALEATORIA>
+#
+# (En la fase 2 veremos StatefulSets; para una sola réplica un
+#  Deployment con estrategia Recreate es suficiente.)
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongodb-clientes-datos
+  labels:
+    app.kubernetes.io/name: mongodb-clientes
+    app.kubernetes.io/component: base-de-datos
+    app.kubernetes.io/part-of: nubebank
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongodb-clientes
+  labels:
+    app.kubernetes.io/name: mongodb-clientes
+    app.kubernetes.io/component: base-de-datos
+    app.kubernetes.io/part-of: nubebank
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate        # nunca dos Mongo sobre el mismo disco
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mongodb-clientes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mongodb-clientes
+        app.kubernetes.io/component: base-de-datos
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      securityContext:
+        runAsNonRoot: true                # OpenShift asigna un UID aleatorio no-root
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mongodb
+          image: docker.io/library/mongo:7.0
+          ports:
+            - containerPort: 27017
+              name: mongodb
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef: { name: mongodb-clientes-credenciales, key: username }
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mongodb-clientes-credenciales, key: password }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: datos
+              mountPath: /data/db
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: datos
+          persistentVolumeClaim:
+            claimName: mongodb-clientes-datos
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-clientes
+  labels:
+    app.kubernetes.io/name: mongodb-clientes
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: mongodb-clientes
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017

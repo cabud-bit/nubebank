@@ -1,0 +1,65 @@
+# =====================================================================
+#  NubeBank (banco ficticio) - Fase 1: el "terreno" donde vive el banco
+# =====================================================================
+#
+# Concepto clave: un Namespace (en OpenShift, "Project") es una frontera
+# lógica. Todo lo que el banco despliegue en DEV vive aquí, con sus propios
+# permisos, cuotas y redes. En un banco real separarías por entorno
+# (dev / qa / prod) y a veces por dominio de negocio.
+#
+# Aplicar con:  oc apply -f plataforma/01-proyecto-dev.yaml
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nubebank-dev
+  labels:
+    # Las etiquetas son la forma de "clasificar" recursos en Kubernetes.
+    # Más adelante las usarán NetworkPolicies, monitoreo y GitOps.
+    banco: nubebank
+    entorno: dev
+  annotations:
+    openshift.io/display-name: "NubeBank - Desarrollo"
+    openshift.io/description: "Banco ficticio para aprender arquitectura de microservicios"
+---
+# ResourceQuota: el TECHO de todo el proyecto.
+# Evita que un servicio mal configurado (o un bug que crea pods sin fin)
+# se coma el clúster entero. En un banco, cada equipo/área tiene su cuota.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: cuota-nubebank-dev
+  namespace: nubebank-dev
+spec:
+  hard:
+    requests.cpu: "4"            # suma de CPU "reservada" por todos los pods
+    requests.memory: 8Gi         # suma de memoria reservada
+    limits.cpu: "8"              # suma de CPU máxima
+    limits.memory: 16Gi          # suma de memoria máxima
+    pods: "40"
+    persistentvolumeclaims: "10"
+    requests.storage: 50Gi
+    services.loadbalancers: "0"  # en CRC no hay balanceadores externos
+---
+# LimitRange: valores POR CONTENEDOR.
+# - default/defaultRequest: lo que se asigna si el YAML no lo dice.
+#   (con una ResourceQuota activa, un pod sin requests/limits sería rechazado;
+#    el LimitRange se los pone automáticamente)
+# - max: ningún contenedor puede pedir más que esto.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: limites-contenedor
+  namespace: nubebank-dev
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m        # 100 milicores = 0,1 CPU
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "2"
+        memory: 2Gi

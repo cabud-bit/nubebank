@@ -1,0 +1,129 @@
+# =====================================================================
+#  Despliegue del microservicio Clientes
+# =====================================================================
+
+# ConfigMap: configuración NO secreta. Se puede cambiar sin reconstruir la imagen.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clientes-config
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank
+data:
+  MONGO_HOST: mongodb-clientes      # nombre DNS del Service de su base de datos
+  MONGO_PORT: "27017"
+  MONGO_DB: clientes
+  LOG_LEVEL: info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: nubebank
+    app.openshift.io/runtime: nodejs           # ícono de Node en la vista Topology
+  annotations:
+    app.openshift.io/connects-to: '[{"apiVersion":"apps/v1","kind":"Deployment","name":"mongodb-clientes"}]'
+    # Cuando el ImageStream "clientes:latest" reciba una imagen nueva,
+    # OpenShift actualiza este Deployment solo (despliegue continuo dentro del clúster).
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"clientes:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"clientes\")].image"}]'
+spec:
+  replicas: 2                      # dos réplicas: si una cae, la otra atiende
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate            # actualiza de a un pod, sin cortar el servicio
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clientes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clientes
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 20   # tiempo para el apagado ordenado (SIGTERM)
+      containers:
+        - name: clientes
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/clientes:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef:
+                name: clientes-config
+          env:
+            - name: MONGO_USERNAME
+              valueFrom:
+                secretKeyRef: { name: mongodb-clientes-credenciales, key: username }
+            - name: MONGO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mongodb-clientes-credenciales, key: password }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          # --- Las 3 sondas (probes) ---
+          # startupProbe: da tiempo a arrancar; mientras no pase, las otras no corren.
+          startupProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 2
+            failureThreshold: 30           # hasta 60 s para arrancar
+          # livenessProbe: si falla 3 veces seguidas, Kubernetes REINICIA el contenedor.
+          livenessProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          # readinessProbe: si falla, el pod SALE del Service (no recibe tráfico), sin reiniciarse.
+          readinessProbe:
+            httpGet: { path: /salud/listo, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4              # el ping a Mongo puede tardar hasta 3 s (default: 1 s)
+            failureThreshold: 2
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: clientes
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Route con TLS: el tráfico desde el navegador va cifrado (HTTPS).
+# "edge" = el router de OpenShift termina el TLS; "Redirect" = http -> https.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank
+spec:
+  to:
+    kind: Service
+    name: clientes
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
