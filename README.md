@@ -16,7 +16,7 @@ nubebank/
 | Fase | Estado | Qué se construye |
 |------|--------|------------------|
 | 1. Fundamentos   | ✅ | Proyecto `nubebank-dev`, cuotas, servicio **Clientes** |
-| 2. Datos         | ⏳ | **Cuentas** sobre PostgreSQL |
+| 2. Datos         | ✅ | **Cuentas** sobre PostgreSQL |
 | 3. Comunicación  | ⏳ | **Transferencias** + API Gateway |
 | 4. Seguridad     | ⏳ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
 | 5. Eventos       | ⏳ | Kafka, Notificaciones, Auditoría |
@@ -52,3 +52,28 @@ Back-office: `https://clientes-nubebank-dev.apps-crc.testing`
 | PATCH  | `/api/clientes/:id` | Modificar campos |
 | DELETE | `/api/clientes/:id` | Baja lógica (estado `INACTIVO`) |
 | GET    | `/salud/vivo`, `/salud/listo` | Liveness / readiness |
+
+## Paso 3: servicio Cuentas (Node.js + PostgreSQL en StatefulSet)
+
+```powershell
+cd servicios/cuentas
+oc create secret generic postgresql-cuentas-credenciales --from-literal=database-user=cuentas --from-literal=database-password=<ALEATORIA> --from-literal=database-name=cuentas
+oc apply -f openshift/10-postgresql-cuentas.yaml -f openshift/20-build.yaml
+oc start-build cuentas --from-dir=. --follow      # sin node_modules en la carpeta
+oc apply -f openshift/30-cuentas.yaml -f openshift/40-backup.yaml
+```
+
+Web: `https://cuentas-nubebank-dev.apps-crc.testing`
+
+| Método | Ruta | Qué hace |
+|--------|------|----------|
+| GET    | `/api/cuentas?clienteId=` | Listar cuentas |
+| POST   | `/api/cuentas` | Abrir cuenta `{clienteId, tipo, moneda}` (valida el cliente contra el servicio Clientes) |
+| GET    | `/api/cuentas/:numero` | Consultar cuenta |
+| GET    | `/api/cuentas/:numero/movimientos` | Cartola |
+| POST   | `/api/cuentas/:numero/depositos` | `{monto: "1000"}` + cabecera opcional `Idempotency-Key` |
+| POST   | `/api/cuentas/:numero/retiros` | Igual; 422 si el saldo no alcanza |
+
+Backups: CronJob diario `backup-cuentas` (pg_dump, retención 7). Backup manual:
+`oc create job backup-manual-1 --from=cronjob/backup-cuentas`.
+Simulacro de restauración: ver `openshift/50-simulacro-restauracion.yaml`.

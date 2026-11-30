@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NubeBank · Cuentas</title>
+  <style>
+    :root {
+      --bg: #f4f6fb; --panel: #fff; --text: #18213a; --muted: #6b7591; --line: #e2e6f0;
+      --brand: #1f4fd8; --brand-2: #0fb5a8; --danger: #d63b3b; --ok: #12a26b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      background: linear-gradient(120deg, var(--brand), var(--brand-2)); color: #fff;
+      padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    header h1 { font-size: 1.3rem; } header h1 span { opacity: .8; font-weight: 400; }
+    .tag { background: rgba(255,255,255,.18); padding: 4px 10px; border-radius: 999px; font-size: .8rem; }
+    main { max-width: 1150px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 20px; grid-template-columns: 320px 1fr; }
+    @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+    .stack { display: grid; gap: 20px; align-content: start; }
+    h2 { font-size: 1.05rem; margin-bottom: 12px; }
+    label { display: block; font-size: .8rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button { padding: 9px 16px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font: inherit; cursor: pointer; }
+    button:hover { filter: brightness(1.1); } button:disabled { opacity: .5; cursor: default; }
+    button.ok { background: var(--ok); } button.danger { background: var(--danger); }
+    .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    .msg { margin-top: 10px; font-size: .9rem; min-height: 1.2em; }
+    .msg.err { color: var(--danger); } .msg.ok { color: var(--ok); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tbody tr.sel { background: #eef3ff; } tbody tr.click { cursor: pointer; } tbody tr.click:hover { background: #f6f8fd; }
+    .mono { font-family: Consolas, monospace; font-size: .85rem; }
+    .saldo { font-size: 1.8rem; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .DEPOSITO { color: var(--ok); } .RETIRO { color: var(--danger); }
+    .empty { color: var(--muted); text-align: center; padding: 20px; }
+    #detalle[hidden] { display: none; }
+    footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 16px 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🏦 NubeBank <span>· Cuentas</span></h1>
+    <div class="tag" id="info">Servicio: …</div>
+  </header>
+
+  <main>
+    <div class="stack">
+      <section class="card">
+        <h2>Abrir cuenta</h2>
+        <form id="formAbrir">
+          <label for="clienteId">N° de cliente</label>
+          <input id="clienteId" placeholder="CLI-XXXXXXXX" required />
+          <div class="row2">
+            <div><label for="tipo">Tipo</label>
+              <select id="tipo"><option>VISTA</option><option>CORRIENTE</option><option>AHORRO</option></select></div>
+            <div><label for="moneda">Moneda</label>
+              <select id="moneda"><option>CLP</option><option>USD</option></select></div>
+          </div>
+          <div class="actions"><button type="submit">Abrir cuenta</button></div>
+          <div class="msg" id="msgAbrir" role="status"></div>
+        </form>
+      </section>
+
+      <section class="card" id="detalle" hidden>
+        <h2 id="detTitulo">Cuenta</h2>
+        <div class="muted" id="detSub"></div>
+        <div class="saldo" id="detSaldo"></div>
+        <div class="muted">saldo disponible</div>
+        <form id="formMov">
+          <label for="monto">Monto</label>
+          <input id="monto" inputmode="decimal" placeholder="0" required />
+          <label for="descripcion">Descripción (opcional)</label>
+          <input id="descripcion" maxlength="140" />
+          <div class="actions">
+            <button type="button" class="ok" id="btnDep">Depositar</button>
+            <button type="button" class="danger" id="btnRet">Retirar</button>
+          </div>
+          <div class="msg" id="msgMov" role="status"></div>
+        </form>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2>Cuentas</h2>
+        <label for="filtro">Filtrar por N° de cliente</label>
+        <input id="filtro" placeholder="CLI-XXXXXXXX (vacío = todas)" />
+        <div class="table-wrap" style="margin-top:12px">
+          <table>
+            <thead><tr><th>N° cuenta</th><th>Cliente</th><th>Tipo</th><th class="num">Saldo</th><th>Estado</th></tr></thead>
+            <tbody id="tablaCuentas"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <h2 id="movTitulo">Movimientos</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th><th class="num">Monto</th><th class="num">Saldo</th></tr></thead>
+            <tbody id="tablaMov"><tr><td colspan="5" class="empty">Selecciona una cuenta</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>Banco ficticio con fines de aprendizaje · datos inventados</footer>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let seleccionada = null;
+
+    // Los montos llegan como texto ("1500.00"); solo se formatean para mostrar.
+    const fmt = (monto, moneda) => {
+      const [ent, dec = "00"] = String(monto).split(".");
+      const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      return moneda === "CLP" ? `$ ${miles}` : `US$ ${miles},${dec.padEnd(2, "0")}`;
+    };
+    const td = (txt, cls) => { const c = document.createElement("td"); c.textContent = txt ?? ""; if (cls) c.className = cls; return c; };
+    const vacio = (n, txt) => { const tr = document.createElement("tr"); const c = td(txt, "empty"); c.colSpan = n; tr.append(c); return tr; };
+    function aviso(id, texto, tipo = "ok") { $(id).textContent = texto; $(id).className = "msg " + tipo; }
+
+    async function api(metodo, url, body, headers = {}) {
+      const r = await fetch(url, {
+        method: metodo,
+        headers: body ? { "Content-Type": "application/json", ...headers } : headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+      return data;
+    }
+
+    async function cargarCuentas() {
+      const f = $("filtro").value.trim();
+      try {
+        const lista = await api("GET", "/api/cuentas" + (f ? `?clienteId=${encodeURIComponent(f)}` : ""));
+        const filas = lista.map((c) => {
+          const tr = document.createElement("tr");
+          tr.className = "click" + (seleccionada?.numeroCuenta === c.numeroCuenta ? " sel" : "");
+          tr.append(td(c.numeroCuenta, "mono"), td(c.clienteId, "mono"), td(`${c.tipo} ${c.moneda}`), td(fmt(c.saldo, c.moneda), "num"), td(c.estado));
+          tr.onclick = () => seleccionar(c);
+          return tr;
+        });
+        $("tablaCuentas").replaceChildren(...(filas.length ? filas : [vacio(5, "No hay cuentas")]));
+      } catch (e) { $("tablaCuentas").replaceChildren(vacio(5, "Error: " + e.message)); }
+    }
+
+    async function seleccionar(c) {
+      seleccionada = c;
+      $("detalle").hidden = false;
+      $("detTitulo").textContent = `Cuenta ${c.numeroCuenta}`;
+      $("detSub").textContent = `${c.tipo} · ${c.moneda} · cliente ${c.clienteId}`;
+      $("detSaldo").textContent = fmt(c.saldo, c.moneda);
+      $("movTitulo").textContent = `Movimientos de ${c.numeroCuenta}`;
+      $("monto").placeholder = c.moneda === "CLP" ? "Ej: 15000" : "Ej: 150.50";
+      aviso("msgMov", "");
+      cargarCuentas();
+      try {
+        const movs = await api("GET", `/api/cuentas/${c.numeroCuenta}/movimientos`);
+        const filas = movs.map((m) => {
+          const tr = document.createElement("tr");
+          tr.append(td(new Date(m.fecha).toLocaleString("es")), td(m.tipo, m.tipo), td(m.descripcion || "—"),
+            td((m.tipo === "RETIRO" ? "− " : "+ ") + fmt(m.monto, c.moneda), "num " + m.tipo), td(fmt(m.saldoResultante, c.moneda), "num"));
+          return tr;
+        });
+        $("tablaMov").replaceChildren(...(filas.length ? filas : [vacio(5, "Sin movimientos")]));
+      } catch (e) { $("tablaMov").replaceChildren(vacio(5, "Error: " + e.message)); }
+    }
+
+    $("formAbrir").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        const c = await api("POST", "/api/cuentas", { clienteId: $("clienteId").value.trim(), tipo: $("tipo").value, moneda: $("moneda").value });
+        aviso("msgAbrir", `Cuenta ${c.numeroCuenta} abierta`);
+        $("filtro").value = c.clienteId;
+        seleccionar(c);
+      } catch (e) { aviso("msgAbrir", e.message, "err"); }
+    });
+
+    // Cada intento de movimiento lleva una clave de idempotencia única.
+    // Si la red falla y el usuario reintenta, el banco no aplica el movimiento dos veces.
+    async function mover(tipo) {
+      if (!seleccionada) return;
+      const btns = [$("btnDep"), $("btnRet")]; btns.forEach((b) => b.disabled = true);
+      try {
+        const ruta = tipo === "DEPOSITO" ? "depositos" : "retiros";
+        const m = await api("POST", `/api/cuentas/${seleccionada.numeroCuenta}/${ruta}`,
+          { monto: $("monto").value.trim(), descripcion: $("descripcion").value.trim() || undefined },
+          { "Idempotency-Key": crypto.randomUUID() });
+        aviso("msgMov", `${tipo === "DEPOSITO" ? "Depósito" : "Retiro"} aplicado. Nuevo saldo: ${fmt(m.saldoResultante, seleccionada.moneda)}`);
+        $("monto").value = ""; $("descripcion").value = "";
+        seleccionar({ ...seleccionada, saldo: m.saldoResultante });
+      } catch (e) { aviso("msgMov", e.message, "err"); }
+      finally { btns.forEach((b) => b.disabled = false); }
+    }
+    $("btnDep").onclick = () => mover("DEPOSITO");
+    $("btnRet").onclick = () => mover("RETIRO");
+
+    let t; $("filtro").addEventListener("input", () => { clearTimeout(t); t = setTimeout(cargarCuentas, 250); });
+    api("GET", "/api/info").then((i) => $("info").textContent = `${i.servicio} v${i.version} · pod ${i.pod}`).catch(() => {});
+    cargarCuentas();
+  </script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+# =====================================================================
+#  Simulacro de restauración (DR drill)
+# =====================================================================
+# "Un backup que nunca se restauró no es un backup, es una esperanza."
+# Este pod levanta un PostgreSQL TEMPORAL (disco efímero) con acceso de solo
+# lectura a los backups. Ahí restauramos el último dump y comparamos con
+# producción. Al terminar se borra el pod y no queda nada.
+#
+#   oc apply -f openshift/50-simulacro-restauracion.yaml
+#   oc wait pod/simulacro-restauracion --for=condition=Ready --timeout=120s
+#   oc exec simulacro-restauracion -- bash -c 'pg_restore --no-owner -d $POSTGRESQL_DATABASE $(ls -1t /backups/*.dump | head -1)'
+#   oc exec simulacro-restauracion -- psql -d cuentas -c "SELECT count(*), sum(saldo) FROM cuentas"
+#   oc delete pod simulacro-restauracion
+apiVersion: v1
+kind: Pod
+metadata:
+  name: simulacro-restauracion
+  labels:
+    app.kubernetes.io/name: simulacro-restauracion
+    app.kubernetes.io/part-of: nubebank
+spec:
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: postgresql
+      image: registry.redhat.io/rhel9/postgresql-15:latest
+      env:
+        - { name: POSTGRESQL_USER, value: simulacro }
+        - { name: POSTGRESQL_PASSWORD, value: solo-temporal }   # BD desechable, sin datos de verdad
+        - { name: POSTGRESQL_DATABASE, value: cuentas }
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+      readinessProbe:
+        exec: { command: ["/usr/libexec/check-container"] }
+        periodSeconds: 5
+      volumeMounts:
+        - { name: datos, mountPath: /var/lib/pgsql/data }
+        - { name: backups, mountPath: /backups, readOnly: true }
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { cpu: 500m, memory: 512Mi }
+  volumes:
+    - name: datos
+      emptyDir: {}            # se pierde al borrar el pod: es la idea
+    - name: backups
+      persistentVolumeClaim:
+        claimName: backups-cuentas
+        readOnly: true

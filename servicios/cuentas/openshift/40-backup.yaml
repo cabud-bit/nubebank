@@ -1,0 +1,91 @@
+# =====================================================================
+#  Backups de PostgreSQL con un CronJob
+# =====================================================================
+# Un PVC NO es un backup: protege contra la caída de un pod, pero no contra
+# un DELETE por error, un bug que corrompe datos o la pérdida del disco.
+# Un backup es una copia en otro lugar y en un momento dado.
+#
+# Aquí: pg_dump diario en formato "custom" (-Fc, comprimido y restaurable
+# por tablas) a un PVC aparte, conservando los últimos 7.
+# En un banco real el destino estaría FUERA del clúster (almacenamiento de
+# objetos S3, otra región) y cifrado. Herramienta típica en OpenShift: OADP/Velero.
+#
+# Lanzar un backup a mano (sin esperar al horario):
+#   oc create job backup-manual-1 --from=cronjob/backup-cuentas
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backups-cuentas
+  labels:
+    app.kubernetes.io/name: backup-cuentas
+    app.kubernetes.io/part-of: nubebank
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-cuentas
+  labels:
+    app.kubernetes.io/name: backup-cuentas
+    app.kubernetes.io/component: backup
+    app.kubernetes.io/part-of: nubebank
+spec:
+  schedule: "0 3 * * *"              # todos los días a las 03:00
+  timeZone: America/Santiago
+  concurrencyPolicy: Forbid          # nunca dos backups a la vez
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2                # reintenta hasta 2 veces si falla
+      activeDeadlineSeconds: 1800    # y nunca más de 30 min
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup-cuentas
+            app.kubernetes.io/part-of: nubebank
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: pg-dump
+              image: registry.redhat.io/rhel9/postgresql-15:latest   # trae pg_dump de la misma versión
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  archivo="/backups/cuentas-$(date +%Y%m%d-%H%M%S).dump"
+                  echo "Iniciando backup -> ${archivo}"
+                  pg_dump -Fc -h postgresql-cuentas -U "$PGUSER" -d "$PGDATABASE" -f "${archivo}.tmp"
+                  mv "${archivo}.tmp" "${archivo}"     # solo se "publica" si terminó bien
+                  echo "Backup OK: $(du -h "${archivo}" | cut -f1)"
+                  # Retención: conservar los 7 más recientes
+                  ls -1t /backups/*.dump | tail -n +8 | xargs -r rm -v --
+                  echo "Backups disponibles:"; ls -lh /backups
+              env:
+                - name: PGUSER
+                  valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-user } }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-password } }
+                - name: PGDATABASE
+                  valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-name } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 512Mi }
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: backups-cuentas

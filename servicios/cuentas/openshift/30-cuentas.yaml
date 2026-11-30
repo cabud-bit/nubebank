@@ -1,0 +1,117 @@
+# =====================================================================
+#  Despliegue del microservicio Cuentas
+# =====================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cuentas-config
+  labels:
+    app.kubernetes.io/name: cuentas
+    app.kubernetes.io/part-of: nubebank
+data:
+  PGHOST: postgresql-cuentas
+  PGPORT: "5432"
+  PG_POOL_MAX: "10"
+  # Llamada servicio-a-servicio por DNS interno (no por la Route pública):
+  # más rápido, sin TLS del router y sin salir del clúster.
+  CLIENTES_URL: http://clientes:8080
+  LOG_LEVEL: info
+  DEMO_INSEGURO: "false"     # solo "true" durante el experimento de concurrencia
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cuentas
+  labels:
+    app.kubernetes.io/name: cuentas
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: nubebank
+    app.openshift.io/runtime: nodejs
+  annotations:
+    app.openshift.io/connects-to: >-
+      [{"apiVersion":"apps/v1","kind":"StatefulSet","name":"postgresql-cuentas"},
+       {"apiVersion":"apps/v1","kind":"Deployment","name":"clientes"}]
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"cuentas:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"cuentas\")].image"}]'
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cuentas
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cuentas
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: cuentas
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/cuentas:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef: { name: cuentas-config }
+          env:
+            - name: PGUSER
+              valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-user } }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-password } }
+            - name: PGDATABASE
+              valueFrom: { secretKeyRef: { name: postgresql-cuentas-credenciales, key: database-name } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          startupProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /salud/listo, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 2
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cuentas
+  labels:
+    app.kubernetes.io/name: cuentas
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: cuentas
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: cuentas
+  labels:
+    app.kubernetes.io/name: cuentas
+    app.kubernetes.io/part-of: nubebank
+spec:
+  to: { kind: Service, name: cuentas }
+  port: { targetPort: http }
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
