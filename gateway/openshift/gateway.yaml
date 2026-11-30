@@ -1,0 +1,186 @@
+# =====================================================================
+#  API GATEWAY de NubeBank (nginx)
+# =====================================================================
+# Punto de entrada ÚNICO para los clientes (web, app móvil, partners):
+#
+#   https://api-nubebank-dev.apps-crc.testing
+#      /api/clientes/*        -> servicio clientes
+#      /api/cuentas/*         -> servicio cuentas
+#      /api/transferencias/*  -> servicio transferencias
+#      /                      -> portal "Banca en línea" (lo sirve transferencias)
+#
+# Responsabilidades "transversales" que los servicios ya no necesitan repetir:
+#  - Enrutamiento por ruta (los clientes no conocen la topología interna).
+#  - Id de correlación: si la petición no trae X-Request-Id, el gateway lo crea
+#    y lo propaga; queda en los logs de TODOS los servicios.
+#  - Límite de peticiones (rate limiting) por IP: protege de abusos y de bugs.
+#  - Timeouts y tamaño máximo del cuerpo.
+#  - Logs de acceso en JSON.
+# En la fase 4 se le sumará la autenticación (validar tokens).
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-conf
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: nubebank
+data:
+  gateway.conf: |
+    # --- Id de correlación: usa el que venga, o genera uno nuevo ---
+    map $http_x_request_id $req_id {
+      default $http_x_request_id;
+      ""      $request_id;
+    }
+
+    # --- IP real del cliente (el router de OpenShift la manda en X-Forwarded-For) ---
+    set_real_ip_from 10.0.0.0/8;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+
+    # --- Rate limiting: 10 peticiones/seg por IP, ráfagas de hasta 20 ---
+    limit_req_zone $binary_remote_addr zone=api_por_ip:10m rate=10r/s;
+    limit_req_status 429;
+
+    # --- Logs JSON ---
+    log_format json escape=json '{"ts":"$time_iso8601","servicio":"gateway","requestId":"$req_id",'
+      '"ip":"$remote_addr","metodo":"$request_method","ruta":"$request_uri","estado":$status,'
+      '"ms":$request_time,"upstream":"$upstream_addr","upstreamMs":"$upstream_response_time"}';
+    access_log /dev/stdout json;
+
+    # --- Destinos (Services de Kubernetes) con conexiones reutilizables ---
+    upstream clientes       { server clientes.nubebank-dev.svc.cluster.local:8080;       keepalive 16; }
+    upstream cuentas        { server cuentas.nubebank-dev.svc.cluster.local:8080;        keepalive 16; }
+    upstream transferencias { server transferencias.nubebank-dev.svc.cluster.local:8080; keepalive 16; }
+
+    server {
+      listen 8080;
+      server_tokens off;                 # no revelar versión de nginx
+      client_max_body_size 32k;
+
+      # El gateway es el dueño de esta cabecera hacia el cliente: oculta la que
+      # devuelve el servicio (es el mismo valor) para no enviarla duplicada.
+      proxy_hide_header X-Request-Id;
+      add_header X-Request-Id $req_id always;
+
+      proxy_http_version 1.1;
+      proxy_set_header Connection "";
+      proxy_set_header Host $host;
+      proxy_set_header X-Request-Id $req_id;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_connect_timeout 2s;
+      proxy_read_timeout 20s;
+
+      location = /gateway/salud {
+        access_log off;
+        default_type application/json;
+        return 200 '{"estado":"ok"}';
+      }
+
+      location /api/clientes {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_pass http://clientes;
+      }
+      location /api/cuentas {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_pass http://cuentas;
+      }
+      location /api/transferencias {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_pass http://transferencias;
+      }
+      location /api/ {
+        default_type application/json;
+        return 404 '{"error":"Ruta de API desconocida"}';
+      }
+      location / {
+        proxy_pass http://transferencias;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/part-of: nubebank
+  annotations:
+    app.openshift.io/connects-to: >-
+      [{"apiVersion":"apps/v1","kind":"Deployment","name":"clientes"},
+       {"apiVersion":"apps/v1","kind":"Deployment","name":"cuentas"},
+       {"apiVersion":"apps/v1","kind":"Deployment","name":"transferencias"}]
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+        app.kubernetes.io/component: gateway
+        app.kubernetes.io/part-of: nubebank
+      annotations:
+        config-version: "2"     # súbelo para reiniciar tras editar el ConfigMap
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine
+          ports:
+            - containerPort: 8080
+              name: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+          readinessProbe:
+            httpGet: { path: /gateway/salud, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /gateway/salud, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 300m, memory: 128Mi }
+      volumes:
+        - name: conf
+          configMap:
+            name: gateway-conf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/part-of: nubebank
+spec:
+  to: { kind: Service, name: gateway }
+  port: { targetPort: http }
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

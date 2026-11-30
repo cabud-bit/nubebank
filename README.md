@@ -17,7 +17,7 @@ nubebank/
 |------|--------|------------------|
 | 1. Fundamentos   | ✅ | Proyecto `nubebank-dev`, cuotas, servicio **Clientes** |
 | 2. Datos         | ✅ | **Cuentas** sobre PostgreSQL |
-| 3. Comunicación  | ⏳ | **Transferencias** + API Gateway |
+| 3. Comunicación  | ✅ | **Transferencias** + API Gateway |
 | 4. Seguridad     | ⏳ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
 | 5. Eventos       | ⏳ | Kafka, Notificaciones, Auditoría |
 | 6. Operación     | ⏳ | Métricas, alertas, autoescalado |
@@ -77,3 +77,35 @@ Web: `https://cuentas-nubebank-dev.apps-crc.testing`
 Backups: CronJob diario `backup-cuentas` (pg_dump, retención 7). Backup manual:
 `oc create job backup-manual-1 --from=cronjob/backup-cuentas`.
 Simulacro de restauración: ver `openshift/50-simulacro-restauracion.yaml`.
+
+## Paso 4: Transferencias (Saga) + API Gateway
+
+```powershell
+cd servicios/transferencias
+oc create secret generic postgresql-transferencias-credenciales --from-literal=database-user=transferencias --from-literal=database-password=<ALEATORIA> --from-literal=database-name=transferencias
+oc apply -f openshift/10-postgresql-transferencias.yaml -f openshift/20-build.yaml
+oc start-build transferencias --from-dir=. --follow
+oc apply -f openshift/30-transferencias.yaml -f ../../gateway/openshift/gateway.yaml
+```
+
+**Punto de entrada único:** `https://api-nubebank-dev.apps-crc.testing`
+(portal "Banca en línea" en `/`, APIs en `/api/clientes`, `/api/cuentas`, `/api/transferencias`).
+
+Estados de una transferencia:
+
+```
+PENDIENTE --débito OK--> DEBITADA --crédito OK--> COMPLETADA
+    | débito rechazado        | crédito rechazado
+    v                         v
+RECHAZADA                COMPENSANDO --reverso OK--> REVERSADA
+```
+
+| Método | Ruta | Qué hace |
+|--------|------|----------|
+| POST | `/api/transferencias` | `{cuentaOrigen, cuentaDestino, monto, descripcion}` + `Idempotency-Key`. 201 completada, 202 en proceso, 422 rechazada/reversada |
+| GET  | `/api/transferencias?cuenta=` | Últimas transferencias |
+| GET  | `/api/transferencias/:id` | Detalle con la historia de cada paso de la saga |
+| PATCH | `/api/cuentas/:numero/estado` | `{estado: "BLOQUEADA"\|"ACTIVA"}` |
+
+Caos controlado: `oc set env deploy/transferencias CAOS_PAUSA_MS=8000` pausa la saga entre débito y
+crédito (para bloquear la cuenta destino o matar el pod). Volver a la normalidad: `CAOS_PAUSA_MS-`.

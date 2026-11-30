@@ -113,7 +113,7 @@ app.get("/salud/listo", async (req, res) => {
 });
 
 app.get("/api/info", (req, res) =>
-  res.json({ servicio: "cuentas", version: "1.0.0", pod: os.hostname(), demoInseguro: cfg.demoInseguro }));
+  res.json({ servicio: "cuentas", version: "1.1.0", pod: os.hostname(), demoInseguro: cfg.demoInseguro }));
 
 app.use("/api", (req, res, next) => {
   if (!bdLista) return res.status(503).json({ error: "Base de datos no disponible" });
@@ -162,6 +162,19 @@ app.post("/api/cuentas", async (req, res) => {
     }
   }
   throw new ErrorNegocio(500, "No se pudo generar un número de cuenta");
+});
+
+// BLOQUEAR / DESBLOQUEAR: PATCH /api/cuentas/:numero/estado { estado: "BLOQUEADA" | "ACTIVA" }
+// Una cuenta bloqueada no acepta depósitos ni retiros (ej.: sospecha de fraude).
+app.patch("/api/cuentas/:numero/estado", async (req, res) => {
+  const estado = req.body?.estado;
+  if (!["ACTIVA", "BLOQUEADA"].includes(estado)) throw new ErrorNegocio(400, "estado debe ser ACTIVA o BLOQUEADA");
+  const r = await pool.query(
+    "UPDATE cuentas SET estado = $2 WHERE numero_cuenta = $1 AND estado <> 'CERRADA' RETURNING *",
+    [req.params.numero, estado]);
+  if (!r.rowCount) throw new ErrorNegocio(404, "Cuenta no encontrada o cerrada");
+  log("info", "estado de cuenta cambiado", { requestId: req.id, numeroCuenta: req.params.numero, estado });
+  res.json(vistaCuenta(r.rows[0]));
 });
 
 // MOVIMIENTOS DE UNA CUENTA

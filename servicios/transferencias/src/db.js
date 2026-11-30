@@ -1,0 +1,75 @@
+// =====================================================================
+//  PostgreSQL del servicio Transferencias
+// =====================================================================
+const { Pool } = require("pg");
+
+const pool = new Pool({
+  host: process.env.PGHOST || "localhost",
+  port: Number(process.env.PGPORT || 5432),
+  user: process.env.PGUSER || "transferencias",
+  password: process.env.PGPASSWORD || "",
+  database: process.env.PGDATABASE || "transferencias",
+  max: Number(process.env.PG_POOL_MAX || 10),
+  connectionTimeoutMillis: 3000,
+});
+
+// La transferencia es una MÁQUINA DE ESTADOS persistida. Si el pod muere
+// a mitad de camino, el estado guardado dice exactamente dónde retomar.
+//
+//   PENDIENTE --débito OK--> DEBITADA --crédito OK--> COMPLETADA
+//       |                        |
+//       | débito rechazado       | crédito rechazado (definitivo)
+//       v                        v
+//   RECHAZADA                COMPENSANDO --reverso OK--> REVERSADA
+//
+// transferencia_eventos guarda la historia de cada paso (auditoría).
+const ESQUEMA = `
+CREATE TABLE IF NOT EXISTS transferencias (
+  id                  UUID PRIMARY KEY,
+  clave_idempotencia  TEXT UNIQUE,
+  cuenta_origen       TEXT NOT NULL,
+  cuenta_destino      TEXT NOT NULL,
+  monto               NUMERIC(18,2) NOT NULL CHECK (monto > 0),
+  moneda              CHAR(3) NOT NULL,
+  descripcion         TEXT,
+  estado              TEXT NOT NULL CHECK (estado IN
+                        ('PENDIENTE','DEBITADA','COMPLETADA','RECHAZADA','COMPENSANDO','REVERSADA')),
+  motivo              TEXT,
+  intentos            INT NOT NULL DEFAULT 0,
+  request_id          TEXT,
+  creada              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizada         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (cuenta_origen <> cuenta_destino)
+);
+CREATE INDEX IF NOT EXISTS idx_transf_origen ON transferencias (cuenta_origen, creada DESC);
+CREATE INDEX IF NOT EXISTS idx_transf_destino ON transferencias (cuenta_destino, creada DESC);
+CREATE INDEX IF NOT EXISTS idx_transf_pendientes ON transferencias (actualizada)
+  WHERE estado IN ('PENDIENTE','DEBITADA','COMPENSANDO');
+
+CREATE TABLE IF NOT EXISTS transferencia_eventos (
+  id                BIGSERIAL PRIMARY KEY,
+  transferencia_id  UUID NOT NULL REFERENCES transferencias (id),
+  estado            TEXT NOT NULL,
+  detalle           TEXT,
+  pod               TEXT,
+  fecha             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_eventos_transf ON transferencia_eventos (transferencia_id, id);
+`;
+
+async function migrar() {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT pg_advisory_xact_lock(434343)");
+    await c.query(ESQUEMA);
+    await c.query("COMMIT");
+  } catch (err) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
+}
+
+module.exports = { pool, migrar };

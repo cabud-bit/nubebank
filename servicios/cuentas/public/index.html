@@ -83,6 +83,7 @@
           <div class="actions">
             <button type="button" class="ok" id="btnDep">Depositar</button>
             <button type="button" class="danger" id="btnRet">Retirar</button>
+            <button type="button" id="btnBloq" style="background:#6b7591">Bloquear</button>
           </div>
           <div class="msg" id="msgMov" role="status"></div>
         </form>
@@ -162,6 +163,8 @@
       $("detSaldo").textContent = fmt(c.saldo, c.moneda);
       $("movTitulo").textContent = `Movimientos de ${c.numeroCuenta}`;
       $("monto").placeholder = c.moneda === "CLP" ? "Ej: 15000" : "Ej: 150.50";
+      $("btnBloq").textContent = c.estado === "BLOQUEADA" ? "Desbloquear" : "Bloquear";
+      $("detSub").textContent += c.estado !== "ACTIVA" ? ` · ${c.estado}` : "";
       aviso("msgMov", "");
       cargarCuentas();
       try {
@@ -204,6 +207,15 @@
     }
     $("btnDep").onclick = () => mover("DEPOSITO");
     $("btnRet").onclick = () => mover("RETIRO");
+    $("btnBloq").onclick = async () => {
+      if (!seleccionada) return;
+      const nuevo = seleccionada.estado === "BLOQUEADA" ? "ACTIVA" : "BLOQUEADA";
+      try {
+        const c = await api("PATCH", `/api/cuentas/${seleccionada.numeroCuenta}/estado`, { estado: nuevo });
+        aviso("msgMov", `Cuenta ${c.numeroCuenta} ahora está ${c.estado}`);
+        seleccionar(c);
+      } catch (e) { aviso("msgMov", e.message, "err"); }
+    };
 
     let t; $("filtro").addEventListener("input", () => { clearTimeout(t); t = setTimeout(cargarCuentas, 250); });
     api("GET", "/api/info").then((i) => $("info").textContent = `${i.servicio} v${i.version} · pod ${i.pod}`).catch(() => {});

@@ -1,0 +1,104 @@
+# =====================================================================
+#  Despliegue del microservicio Transferencias
+# =====================================================================
+# Sin Route propia: desde fuera solo se llega a través del API Gateway.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transferencias-config
+  labels:
+    app.kubernetes.io/name: transferencias
+    app.kubernetes.io/part-of: nubebank
+data:
+  PGHOST: postgresql-transferencias
+  PGPORT: "5432"
+  CUENTAS_URL: http://cuentas:8080
+  CUENTAS_TIMEOUT_MS: "3000"
+  RECUPERACION_UMBRAL_SEG: "20"     # retomar sagas detenidas hace más de 20 s
+  RECUPERACION_INTERVALO_MS: "5000"
+  CAOS_PAUSA_MS: "0"                # >0 solo en experimentos: pausa entre débito y crédito
+  LOG_LEVEL: info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transferencias
+  labels:
+    app.kubernetes.io/name: transferencias
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: nubebank
+    app.openshift.io/runtime: nodejs
+  annotations:
+    app.openshift.io/connects-to: >-
+      [{"apiVersion":"apps/v1","kind":"StatefulSet","name":"postgresql-transferencias"},
+       {"apiVersion":"apps/v1","kind":"Deployment","name":"cuentas"}]
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"transferencias:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"transferencias\")].image"}]'
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: transferencias
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: transferencias
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: transferencias
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/transferencias:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef: { name: transferencias-config }
+          env:
+            - name: PGUSER
+              valueFrom: { secretKeyRef: { name: postgresql-transferencias-credenciales, key: database-user } }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: postgresql-transferencias-credenciales, key: database-password } }
+            - name: PGDATABASE
+              valueFrom: { secretKeyRef: { name: postgresql-transferencias-credenciales, key: database-name } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          startupProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /salud/listo, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 2
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transferencias
+  labels:
+    app.kubernetes.io/name: transferencias
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: transferencias
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
