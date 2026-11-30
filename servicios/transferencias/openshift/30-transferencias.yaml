@@ -77,6 +77,13 @@ spec:
               valueFrom: { secretKeyRef: { name: oidc-svc-transferencias, key: client-id } }
             - name: OIDC_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: oidc-svc-transferencias, key: client-secret } }
+            # Fase 5: publicador de eventos (outbox -> Kafka)
+            - { name: KAFKA_BOOTSTRAP, value: "nubebank-kafka-bootstrap.nubebank-eventos.svc:9092" }
+            - { name: KAFKA_TOPIC, value: transferencias.eventos }
+            - name: KAFKA_USERNAME
+              valueFrom: { secretKeyRef: { name: kafka-transferencias, key: username } }
+            - name: KAFKA_PASSWORD
+              valueFrom: { secretKeyRef: { name: kafka-transferencias, key: password } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

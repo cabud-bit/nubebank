@@ -59,6 +59,11 @@ CREATE INDEX IF NOT EXISTS idx_eventos_transf ON transferencia_eventos (transfer
 -- Fase 4: quién inició la transferencia (auditoría). Migración aditiva:
 -- se agrega sin romper filas existentes (quedan en NULL).
 ALTER TABLE transferencias ADD COLUMN IF NOT EXISTS iniciada_por TEXT;
+
+-- Fase 5: transferencia_eventos pasa a ser también la OUTBOX.
+-- publicado_en NULL = todavía no se publicó en Kafka.
+ALTER TABLE transferencia_eventos ADD COLUMN IF NOT EXISTS publicado_en TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_eventos_sin_publicar ON transferencia_eventos (id) WHERE publicado_en IS NULL;
 `;
 
 async function migrar() {

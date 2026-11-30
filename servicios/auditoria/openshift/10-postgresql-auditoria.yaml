@@ -1,0 +1,136 @@
+# =====================================================================
+#  PostgreSQL del servicio Auditoría (mismo patrón que Cuentas)
+# =====================================================================
+#
+# ¿Por qué PostgreSQL y no MongoDB para las cuentas?
+#   El dinero necesita transacciones ACID: "restar de aquí y sumar allá"
+#   ocurre entero o no ocurre; dos retiros simultáneos no pueden dejar
+#   el saldo negativo. Las bases relacionales están diseñadas para eso
+#   (bloqueos de fila, CHECK constraints, aislamiento). Clientes tolera
+#   un modelo de documentos; el libro mayor del dinero, no.
+#
+# ¿Por qué StatefulSet y no Deployment?
+#   - Identidad estable: el pod se llama siempre "postgresql-auditoria-0"
+#     (no un nombre aleatorio) y tiene DNS propio:
+#     postgresql-auditoria-0.postgresql-auditoria-headless
+#   - Cada réplica tiene SU PROPIO disco (volumeClaimTemplates).
+#   - Orden garantizado: arranca 0, luego 1, luego 2; se apaga al revés.
+#   Esto es lo que necesitan las bases de datos replicadas (primario y
+#   réplicas). Hoy usamos 1 réplica; el patrón ya está listo para crecer.
+#
+# Requiere antes el Secret:
+#   oc create secret generic postgresql-auditoria-credenciales \
+#     --from-literal=database-user=auditoria \
+#     --from-literal=database-password=<ALEATORIA> \
+#     --from-literal=database-name=auditoria
+
+# Service "headless" (sin IP virtual): da el DNS estable a cada pod del StatefulSet.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql-auditoria-headless
+  labels:
+    app.kubernetes.io/name: postgresql-auditoria
+    app.kubernetes.io/part-of: nubebank
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgresql-auditoria
+  ports:
+    - name: postgresql
+      port: 5432
+---
+# Service normal: el que usa la aplicación para conectarse.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql-auditoria
+  labels:
+    app.kubernetes.io/name: postgresql-auditoria
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    app.kubernetes.io/name: postgresql-auditoria
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgresql-auditoria
+  labels:
+    app.kubernetes.io/name: postgresql-auditoria
+    app.kubernetes.io/component: base-de-datos
+    app.kubernetes.io/part-of: nubebank
+    app.openshift.io/runtime: postgresql
+spec:
+  serviceName: postgresql-auditoria-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgresql-auditoria
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgresql-auditoria
+        app.kubernetes.io/component: base-de-datos
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60   # PostgreSQL necesita tiempo para cerrar limpio
+      containers:
+        - name: postgresql
+          image: registry.redhat.io/rhel9/postgresql-15:latest
+          ports:
+            - containerPort: 5432
+              name: postgresql
+          env:
+            - name: POSTGRESQL_USER
+              valueFrom:
+                secretKeyRef: { name: postgresql-auditoria-credenciales, key: database-user }
+            - name: POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgresql-auditoria-credenciales, key: database-password }
+            - name: POSTGRESQL_DATABASE
+              valueFrom:
+                secretKeyRef: { name: postgresql-auditoria-credenciales, key: database-name }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: datos
+              mountPath: /var/lib/pgsql/data
+          readinessProbe:
+            exec:
+              command: ["/usr/libexec/check-container"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/usr/libexec/check-container", "--live"]
+            initialDelaySeconds: 120
+            periodSeconds: 20
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+  # Un PVC POR RÉPLICA, creado automáticamente: datos-postgresql-auditoria-0, -1, ...
+  # Si borras el StatefulSet, los PVC se conservan (los datos no se pierden).
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+        labels:
+          app.kubernetes.io/name: postgresql-auditoria
+          app.kubernetes.io/part-of: nubebank
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi

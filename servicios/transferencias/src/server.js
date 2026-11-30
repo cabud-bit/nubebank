@@ -12,6 +12,7 @@ const { pool, migrar } = require("./db");
 const { avanzar, TERMINALES } = require("./saga");
 const cuentas = require("./cuentas-api");
 const { autenticar, exigirRol, tieneRol } = require("./auth");
+const publicador = require("./publicador");
 
 const cfg = {
   port: Number(process.env.PORT || 8080),
@@ -81,8 +82,15 @@ app.get("/salud/listo", async (req, res) => {
   }
 });
 
-app.get("/api/transferencias/info", (req, res) =>
-  res.json({ servicio: "transferencias", version: "1.1.0", pod: os.hostname(), pausaCaosMs: Number(process.env.CAOS_PAUSA_MS || 0) }));
+app.get("/api/transferencias/info", async (req, res) => {
+  let enOutbox = null;
+  try { if (bdLista) enOutbox = await publicador.pendientes(); } catch { /* sin BD */ }
+  res.json({
+    servicio: "transferencias", version: "1.2.0", pod: os.hostname(),
+    pausaCaosMs: Number(process.env.CAOS_PAUSA_MS || 0),
+    kafka: { conectado: publicador.estaConectado(), eventosEnOutbox: enOutbox, publicadosPorEstePod: publicador.stats.publicados, ultimoError: publicador.stats.ultimoError },
+  });
+});
 
 // Desde aquí todo exige token. Permisos:
 //   ejecutivo -> ver todas y transferir desde cualquier cuenta
@@ -273,13 +281,19 @@ async function recuperar() {
 }
 const timerRecuperador = setInterval(recuperar, cfg.intervaloRecuperacionMs);
 
+// ---------- PUBLICADOR DE EVENTOS (outbox -> Kafka) ----------
+publicador.conectar(log);
+const timerPublicador = setInterval(() => { if (bdLista) publicador.publicarPendientes(log); }, 1000);
+
 const server = app.listen(cfg.port, () => log("info", "Servicio Transferencias escuchando", { puerto: cfg.port }));
 iniciarBd();
 
 process.on("SIGTERM", () => {
   log("info", "SIGTERM recibido: apagando ordenadamente");
   clearInterval(timerRecuperador);
+  clearInterval(timerPublicador);
   server.close(async () => {
+    await publicador.detener();
     await pool.end().catch(() => {});
     process.exit(0);
   });

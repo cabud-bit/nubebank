@@ -1,0 +1,24 @@
+# =====================================================================
+#  Operator de Kafka: Streams for Apache Kafka (Red Hat, basado en Strimzi)
+# =====================================================================
+# Un OPERATOR es un programa que corre dentro del clúster y sabe OPERAR un
+# software complejo como lo haría un experto humano: instalarlo, configurarlo,
+# actualizarlo, rotar certificados, reemplazar nodos caídos...
+#
+# Tú declaras QUÉ quieres (un recurso "Kafka" con 1 nodo y 5 GiB) y el
+# operator se encarga del CÓMO (StatefulSets, Services, certificados TLS,
+# configuración de los brokers, usuarios, topics...).
+#
+# Se instala desde OperatorHub con una Subscription (OLM = Operator Lifecycle
+# Manager). En "openshift-operators" queda disponible para todo el clúster.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: amq-streams
+  namespace: openshift-operators
+spec:
+  name: amq-streams                 # paquete en el catálogo
+  source: redhat-operators          # catálogo oficial de Red Hat
+  sourceNamespace: openshift-marketplace
+  channel: amq-streams-3.2.x        # versión fijada: nada de actualizaciones mayores sorpresa
+  installPlanApproval: Automatic    # en producción: Manual (un humano aprueba cada actualización)

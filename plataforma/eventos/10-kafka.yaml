@@ -1,0 +1,96 @@
+# =====================================================================
+#  Clúster Kafka de NubeBank (proyecto nubebank-eventos)
+# =====================================================================
+# Kafka es un LOG DISTRIBUIDO de eventos: los productores agregan eventos al
+# final de un "topic" y los consumidores los leen a su ritmo, cada uno
+# recordando hasta dónde leyó (su "offset"). Los eventos NO se borran al
+# leerlos: se conservan según la retención (aquí 7 días), así que un consumidor
+# nuevo puede leer la historia completa, o uno existente puede "rebobinar".
+#
+# Modo KRaft: Kafka 4 ya no usa ZooKeeper; los propios nodos se coordinan.
+# Aquí 1 nodo que es a la vez "controller" (metadatos) y "broker" (datos).
+# En producción: 3 controllers + 3 o más brokers, réplicas = 3, en zonas distintas.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nubebank-eventos
+  labels:
+    banco: nubebank
+    entorno: dev
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaNodePool
+metadata:
+  name: dual
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  replicas: 1
+  roles: [controller, broker]
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 5Gi
+        deleteClaim: false          # si borras el clúster, el disco (y los eventos) se conservan
+        kraftMetadata: shared
+  resources:
+    requests: { cpu: 300m, memory: 1Gi }
+    limits: { cpu: 1500m, memory: 2Gi }
+  jvmOptions:
+    "-Xms": 512m
+    "-Xmx": 1g
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: Kafka
+metadata:
+  name: nubebank
+  namespace: nubebank-eventos
+  annotations:
+    strimzi.io/node-pools: enabled
+    strimzi.io/kraft: enabled
+spec:
+  kafka:
+    listeners:
+      # Un listener interno con autenticación SCRAM-SHA-512 (usuario + contraseña,
+      # sin enviar la contraseña por la red). En producción además tls: true.
+      - name: scram
+        port: 9092
+        type: internal
+        tls: false
+        authentication:
+          type: scram-sha-512
+        # Quién puede siquiera conectarse (el operator crea la NetworkPolicy):
+        networkPolicyPeers:
+          - namespaceSelector:
+              matchLabels: { kubernetes.io/metadata.name: nubebank-dev }
+            podSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values: [transferencias, auditoria, notificaciones]
+          - podSelector:              # el propio broker (para las pruebas con la CLI de Kafka)
+              matchLabels: { strimzi.io/cluster: nubebank }
+    # Autorización: cada usuario solo puede lo que dicen sus ACLs (KafkaUser).
+    authorization:
+      type: simple
+      superUsers: [admin-pruebas]
+    config:
+      # Con 1 solo nodo, todo con factor de replicación 1 (en producción: 3).
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      auto.create.topics.enable: false   # los topics se declaran (KafkaTopic), no aparecen por accidente
+  entityOperator:
+    topicOperator:                       # convierte recursos KafkaTopic en topics reales
+      resources:
+        requests: { cpu: 50m, memory: 256Mi }
+        limits: { cpu: 500m, memory: 384Mi }
+    userOperator:                        # convierte recursos KafkaUser en usuarios + ACLs
+      resources:
+        requests: { cpu: 50m, memory: 256Mi }
+        limits: { cpu: 500m, memory: 384Mi }

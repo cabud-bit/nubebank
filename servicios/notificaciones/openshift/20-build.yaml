@@ -1,0 +1,34 @@
+# Imagen del servicio notificaciones (S2I Node.js 22, fuente binaria).
+#   oc start-build notificaciones --from-dir=. --follow
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: notificaciones
+  labels:
+    app.kubernetes.io/name: notificaciones
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: notificaciones
+  labels:
+    app.kubernetes.io/name: notificaciones
+    app.kubernetes.io/part-of: nubebank
+spec:
+  source:
+    type: Binary
+  strategy:
+    type: Source
+    sourceStrategy:
+      from:
+        kind: ImageStreamTag
+        namespace: openshift
+        name: nodejs:22-ubi9
+  output:
+    to:
+      kind: ImageStreamTag
+      name: notificaciones:latest
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }

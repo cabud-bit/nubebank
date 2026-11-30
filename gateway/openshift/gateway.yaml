@@ -67,6 +67,8 @@ data:
     upstream clientes       { zone up_clientes 64k;       server clientes.nubebank-dev.svc.cluster.local:8080 resolve;       keepalive 16; }
     upstream cuentas        { zone up_cuentas 64k;        server cuentas.nubebank-dev.svc.cluster.local:8080 resolve;        keepalive 16; }
     upstream transferencias { zone up_transferencias 64k; server transferencias.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 16; }
+    upstream auditoria      { zone up_auditoria 64k;      server auditoria.nubebank-dev.svc.cluster.local:8080 resolve;      keepalive 8; }
+    upstream notificaciones { zone up_notificaciones 64k; server notificaciones.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 8; }
     upstream keycloak       { zone up_keycloak 64k;       server keycloak.nubebank-iam.svc.cluster.local:8080 resolve;       keepalive 8; }
 
     # Límite más estricto para el login: frena ataques de fuerza bruta.
@@ -110,6 +112,14 @@ data:
         limit_req zone=api_por_ip burst=20 nodelay;
         proxy_pass http://transferencias;
       }
+      location /api/auditoria {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_pass http://auditoria;
+      }
+      location /api/notificaciones {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_pass http://notificaciones;
+      }
       location /api/ {
         default_type application/json;
         return 404 '{"error":"Ruta de API desconocida"}';
@@ -137,6 +147,8 @@ data:
       # La barra final en proxy_pass quita el prefijo: /backoffice/clientes/x -> /x
       location /backoffice/clientes/ { proxy_pass http://clientes/; }
       location /backoffice/cuentas/  { proxy_pass http://cuentas/; }
+      location /backoffice/auditoria/ { proxy_pass http://auditoria/; }
+      location = /backoffice/auditoria { return 301 /backoffice/auditoria/; }
       location = /backoffice/clientes { return 301 /backoffice/clientes/; }
       location = /backoffice/cuentas  { return 301 /backoffice/cuentas/; }
       location / {
@@ -169,7 +181,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "4"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "5"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       securityContext:
         runAsNonRoot: true

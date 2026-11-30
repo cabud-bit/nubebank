@@ -1,0 +1,18 @@
+{
+  "name": "nubebank-notificaciones",
+  "version": "1.0.0",
+  "description": "NubeBank (ficticio) - Notificaciones a clientes (consumidor Kafka)",
+  "main": "src/server.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "jose": "5.9.6",
+    "@confluentinc/kafka-javascript": "1.11.0"
+  }
+}

@@ -1,0 +1,94 @@
+# =====================================================================
+#  Topics y usuarios de Kafka (declarativos: los aplica el Entity Operator)
+# =====================================================================
+
+# Topic de eventos de transferencias.
+#  - 3 particiones: el topic se reparte en 3 "carriles". Kafka garantiza el
+#    ORDEN solo dentro de una partición; usamos como clave el id de la
+#    transferencia, así todos los eventos de una misma transferencia caen en la
+#    misma partición y se leen en orden (PENDIENTE -> DEBITADA -> COMPLETADA).
+#  - Las particiones también fijan el paralelismo máximo: un grupo de
+#    consumidores puede tener como mucho 3 consumidores activos en este topic.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: transferencias.eventos
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  partitions: 3
+  replicas: 1
+  config:
+    retention.ms: 604800000        # 7 días
+    cleanup.policy: delete
+    min.insync.replicas: 1
+---
+# Cada servicio tiene SU usuario de Kafka con permisos mínimos (ACLs).
+# El User Operator crea un Secret con la contraseña generada.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: transferencias
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      # Solo ESCRIBE en su topic. No puede leer ni tocar otros.
+      - resource: { type: topic, name: transferencias.eventos, patternType: literal }
+        operations: [Write, Describe]
+      - resource: { type: cluster }
+        operations: [IdempotentWrite]        # productor idempotente (sin duplicados por reintentos)
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: auditoria
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: { type: topic, name: transferencias.eventos, patternType: literal }
+        operations: [Read, Describe]
+      - resource: { type: group, name: auditoria, patternType: literal }
+        operations: [Read]
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: notificaciones
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: { type: topic, name: transferencias.eventos, patternType: literal }
+        operations: [Read, Describe]
+      - resource: { type: group, name: notificaciones, patternType: literal }
+        operations: [Read]
+---
+# Usuario administrador SOLO para los experimentos (está en superUsers).
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: admin-pruebas
+  namespace: nubebank-eventos
+  labels:
+    strimzi.io/cluster: nubebank
+spec:
+  authentication:
+    type: scram-sha-512

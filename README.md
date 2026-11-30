@@ -19,7 +19,7 @@ nubebank/
 | 2. Datos         | ✅ | **Cuentas** sobre PostgreSQL |
 | 3. Comunicación  | ✅ | **Transferencias** + API Gateway |
 | 4. Seguridad     | ✅ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
-| 5. Eventos       | ⏳ | Kafka, Notificaciones, Auditoría |
+| 5. Eventos       | ✅ | Kafka, Notificaciones, Auditoría |
 | 6. Operación     | ⏳ | Métricas, alertas, autoescalado |
 | 7. DevOps        | ⏳ | Pipelines y GitOps |
 | 8. Resiliencia   | ⏳ | Caos controlado, idempotencia |
@@ -156,3 +156,31 @@ Matriz de permisos:
 | Abrir / bloquear cuenta | ✘ | ✔ | ✘ |
 | Transferir | solo desde sus cuentas | desde cualquiera | — |
 | Clientes: listar / crear / editar | ✘ (solo ve su ficha) | ✔ | consultar uno |
+
+
+## Paso 6: Eventos (Kafka con Operator, Outbox, Auditoría y Notificaciones)
+
+```
+transferencias ──(misma transacción)──► tabla outbox ──► publicador ──► Kafka "transferencias.eventos" (3 particiones)
+                                                                           ├──► grupo "auditoria"      ──► PostgreSQL (todo, para siempre)
+                                                                           └──► grupo "notificaciones" ──► avisos (simulados)
+```
+
+Instalación:
+
+```powershell
+oc apply -f plataforma/eventos/00-operator.yaml          # Streams for Apache Kafka (OperatorHub)
+oc apply -f plataforma/eventos/10-kafka.yaml             # clúster KRaft de 1 nodo
+oc apply -f plataforma/eventos/20-topics-usuarios.yaml   # topic + usuarios SCRAM con ACLs
+# Copiar a nubebank-dev la contraseña de cada KafkaUser como Secret kafka-<servicio> (username, password)
+cd servicios/auditoria;      oc apply -f openshift/10-postgresql-auditoria.yaml -f openshift/20-build.yaml; oc start-build auditoria --from-dir=. --follow; oc apply -f openshift/30-auditoria.yaml
+cd ../notificaciones;        oc apply -f openshift/20-build.yaml; oc start-build notificaciones --from-dir=. --follow; oc apply -f openshift/30-notificaciones.yaml
+```
+
+Back-office de auditoría (rol `ejecutivo`): `https://api-nubebank-dev.apps-crc.testing/backoffice/auditoria/`
+
+Puesta en marcha de un grupo de consumidores nuevo que NO debe procesar la historia (ej. notificaciones):
+
+```bash
+kafka-consumer-groups.sh --bootstrap-server ... --group notificaciones --topic transferencias.eventos --reset-offsets --to-latest --execute
+```

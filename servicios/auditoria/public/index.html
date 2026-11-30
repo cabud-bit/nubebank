@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NubeBank · Auditoría</title>
+  <style>
+    :root { --bg:#f4f6fb; --panel:#fff; --text:#18213a; --muted:#6b7591; --line:#e2e6f0; --brand:#1f4fd8; --brand-2:#0fb5a8; --ok:#12a26b; --danger:#d63b3b; --warn:#c98a00; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: linear-gradient(120deg, var(--brand), var(--brand-2)); color: #fff; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    header h1 { font-size: 1.3rem; } header h1 span { opacity: .8; font-weight: 400; }
+    .tag { background: rgba(255,255,255,.18); padding: 4px 10px; border-radius: 999px; font-size: .8rem; }
+    main { max-width: 1200px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 20px; }
+    .grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; min-width: 0; }
+    h2 { font-size: 1.05rem; margin-bottom: 12px; }
+    .kpi { font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { color: var(--muted); font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; }
+    .mono { font-family: Consolas, monospace; font-size: .8rem; }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: .7rem; font-weight: 700; }
+    .COMPLETADA { background: #dcf5ea; color: var(--ok); } .RECHAZADA { background: #fde2e2; color: var(--danger); }
+    .REVERSADA { background: #fff1d6; color: var(--warn); } .PENDIENTE, .DEBITADA, .COMPENSANDO { background: #e3ebff; color: var(--brand); }
+    .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: .85rem; }
+    .bar div { height: 10px; background: var(--brand); border-radius: 5px; }
+    footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 16px 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🏦 NubeBank <span>· Auditoría de eventos</span></h1>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="tag" id="info">…</span><span class="tag" id="usuario">…</span><button id="salir" type="button" style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:999px;padding:4px 12px;margin:0;cursor:pointer;font-size:.8rem">Salir</button></div>
+  </header>
+  <main>
+    <div class="grid">
+      <section class="card"><h2>Eventos guardados</h2><div class="kpi" id="kpiEventos">–</div><div class="muted" id="kpiDup"></div></section>
+      <section class="card"><h2>Por estado</h2><div id="porEstado" class="muted">–</div></section>
+      <section class="card"><h2>Por partición de Kafka</h2><div id="porParticion" class="muted">–</div></section>
+      <section class="card"><h2>Notificaciones</h2><div class="kpi" id="kpiNotif">–</div><div class="muted" id="notifInfo"></div></section>
+    </div>
+    <section class="card">
+      <h2>Últimos eventos (consumidos desde Kafka)</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Ocurrió</th><th>Estado</th><th>Transferencia</th><th>Detalle</th><th>Usuario</th><th>Part./offset</th><th>Guardado por</th></tr></thead>
+        <tbody id="tabla"></tbody>
+      </table></div>
+    </section>
+    <section class="card">
+      <h2>Últimas notificaciones enviadas</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Fecha</th><th>Canal</th><th>Para</th><th>Mensaje</th></tr></thead>
+        <tbody id="tablaNotif"></tbody>
+      </table></div>
+      <p class="muted" style="margin-top:8px">Se actualiza cada 3 segundos.</p>
+    </section>
+  </main>
+  <footer>Banco ficticio con fines de aprendizaje · datos inventados</footer>
+
+  <script type="module">
+    // ---------- Login con Keycloak (OIDC Authorization Code + PKCE) ----------
+    // La contraseña se escribe SOLO en la página de Keycloak, nunca aquí. Esta
+    // página recibe un token de acceso de corta duración (5 min) y lo envía en
+    // cada llamada a la API ("Authorization: Bearer ..."); keycloak-js lo renueva.
+    import Keycloak from "https://cdn.jsdelivr.net/npm/keycloak-js@26.1.4/+esm";
+    const kc = new Keycloak({ url: location.origin + "/auth", realm: "nubebank", clientId: "banca-web" });
+    await kc.init({ onLoad: "login-required", pkceMethod: "S256", checkLoginIframe: false });
+    const authHeader = async () => { await kc.updateToken(30); return { Authorization: "Bearer " + kc.token }; };
+    const ROLES = ["ejecutivo"];
+    document.getElementById("salir").onclick = () => kc.logout({ redirectUri: location.href });
+    document.getElementById("usuario").textContent =
+      kc.tokenParsed.preferred_username + (kc.tokenParsed.numeroCliente ? " · " + kc.tokenParsed.numeroCliente : "");
+    if (!ROLES.some((r) => kc.hasRealmRole(r))) {
+      const p = document.createElement("p");
+      p.style.padding = "24px";
+      p.textContent = `Tu usuario no tiene permiso para esta página (requiere rol: ${ROLES.join(" o ")}).`;
+      document.querySelector("main").replaceChildren(p);
+      throw new Error("sin permiso");
+    }
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
+    const pill = (s) => el("span", s, "pill " + s);
+
+    async function api(url) {
+      const r = await fetch(url, { headers: await authHeader() });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      return d;
+    }
+
+    function barras(cont, filas, etiqueta, valor) {
+      const max = Math.max(1, ...filas.map(valor));
+      cont.replaceChildren(...filas.map((f) => {
+        const b = el("div", null, "bar");
+        const barra = el("div"); barra.style.width = `${Math.round(120 * valor(f) / max)}px`;
+        b.append(el("span", etiqueta(f)), barra, el("span", String(valor(f))));
+        return b;
+      }));
+    }
+
+    async function refrescar() {
+      try {
+        const res = await api("/api/auditoria/resumen");
+        $("kpiEventos").textContent = res.porEstado.reduce((s, x) => s + x.eventos, 0);
+        $("kpiDup").textContent = `Este pod: ${res.guardados} guardados, ${res.duplicadosIgnorados} repetidos ignorados`;
+        barras($("porEstado"), res.porEstado, (x) => x.estado.padEnd(12, " "), (x) => x.eventos);
+        barras($("porParticion"), res.porParticion, (x) => `partición ${x.particion}`, (x) => x.eventos);
+
+        const evs = await api("/api/auditoria?limite=40");
+        $("tabla").replaceChildren(...evs.map((e) => {
+          const tr = el("tr"); const est = el("td"); est.append(pill(e.estado));
+          tr.append(el("td", new Date(e.ocurrido_en).toLocaleString("es")), est, el("td", e.transferencia_id.slice(0, 8), "mono"),
+            el("td", e.detalle || ""), el("td", e.iniciada_por || "—"), el("td", `${e.particion} / ${e.offset_kafka}`, "mono"),
+            el("td", e.consumido_por.replace(/^auditoria-/, ""), "mono"));
+          return tr;
+        }));
+
+        const ni = await fetch("/api/notificaciones/info").then((r) => r.json());
+        $("kpiNotif").textContent = ni.enviadas;
+        $("notifInfo").textContent = `pod ${ni.pod} · ${ni.conectado ? "conectado a Kafka" : "sin conexión a Kafka"}`;
+        const ns = await api("/api/notificaciones");
+        $("tablaNotif").replaceChildren(...ns.slice(0, 20).map((n) => {
+          const tr = el("tr");
+          tr.append(el("td", new Date(n.fecha).toLocaleTimeString("es")), el("td", n.canal), el("td", n.para, "mono"), el("td", n.mensaje));
+          return tr;
+        }));
+      } catch (e) { $("info").textContent = "Error: " + e.message; }
+    }
+    refrescar();
+    setInterval(refrescar, 3000);
+  </script>
+</body>
+</html>
