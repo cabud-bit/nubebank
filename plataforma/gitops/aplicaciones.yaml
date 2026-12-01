@@ -34,6 +34,9 @@ spec:
       exclude: "{servicios/*/openshift/50-*.yaml}"
   destination:
     server: https://kubernetes.default.svc
+    # Muchos YAML no dicen metadata.namespace (los aplicábamos con "oc -n nubebank-dev"):
+    # ese dato vivía en la terminal, no en Git. Aquí queda declarado.
+    namespace: nubebank-dev
   syncPolicy:
     automated:
       prune: true        # lo que se borra de Git se borra del clúster
