@@ -61,6 +61,9 @@ spec:
               args:
                 - |
                   set -euo pipefail
+                  # Restos de intentos fallidos (p. ej. un corte de luz a mitad de backup).
+                  # Seguro: concurrencyPolicy Forbid garantiza que no hay otro backup en curso.
+                  rm -f /backups/*.tmp
                   archivo="/backups/cuentas-$(date +%Y%m%d-%H%M%S).dump"
                   echo "Iniciando backup -> ${archivo}"
                   pg_dump -Fc -h postgresql-cuentas -U "$PGUSER" -d "$PGDATABASE" -f "${archivo}.tmp"

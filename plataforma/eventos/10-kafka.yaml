@@ -17,6 +17,7 @@ metadata:
   labels:
     banco: nubebank
     entorno: dev
+    argocd.argoproj.io/managed-by: openshift-gitops
 ---
 apiVersion: kafka.strimzi.io/v1beta2
 kind: KafkaNodePool

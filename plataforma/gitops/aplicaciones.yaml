@@ -1,0 +1,93 @@
+# =====================================================================
+#  GitOps con Argo CD (OpenShift GitOps)
+# =====================================================================
+# Una "Application" le dice a Argo CD: "el contenido de esta carpeta del repo
+# en GitHub ES el estado deseado de estos proyectos". Argo CD:
+#   - consulta GitHub cada ~3 minutos (no necesita webhook),
+#   - aplica lo que cambió en Git (sincronización automática),
+#   - DESHACE los cambios hechos a mano en el clúster (selfHeal),
+#   - borra lo que se eliminó de Git (prune).
+# Resultado: para cambiar la configuración del banco hay que hacer un commit
+# -> todo cambio queda revisado, versionado y auditado en Git.
+#
+# Lo que NO está en Git (a propósito) y por tanto Argo CD no toca:
+#   - Secrets (contraseñas): se crean aparte. En un banco: Vault / External
+#     Secrets Operator / Sealed Secrets.
+#   - Cuota y límites del proyecto (01-proyecto-dev.yaml): los aplica el equipo
+#     de PLATAFORMA; un equipo no puede cambiarse su propia cuota.
+#   - Piezas de alcance de clúster (operators, monitoreo central, dashboards).
+#   - El simulacro de restauración (50-*.yaml): es un pod de uso puntual.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nubebank-servicios
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/cabud-bit/nubebank.git
+    targetRevision: main
+    path: .
+    directory:
+      recurse: true
+      include: "{servicios/*/openshift/*.yaml,gateway/openshift/*.yaml,plataforma/0[45]-*.yaml,plataforma/observabilidad/[123]0-*.yaml,plataforma/cicd/[12]0-*.yaml}"
+      exclude: "{servicios/*/openshift/50-*.yaml}"
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true        # lo que se borra de Git se borra del clúster
+      selfHeal: true     # lo que se cambia a mano se revierte
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+  # Campos que OTROS controladores gestionan legítimamente (no son "deriva"):
+  ignoreDifferences:
+    # La imagen la pone el pipeline (image trigger -> digest exacto), no Git.
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.spec.containers[].image
+    # Las réplicas de estos servicios las decide el HPA, no Git.
+    # (Sin esto, Argo CD y el HPA se pelearían: uno sube a 5, el otro baja a 2.)
+    - group: apps
+      kind: Deployment
+      name: clientes
+      jsonPointers: [/spec/replicas]
+    - group: apps
+      kind: Deployment
+      name: cuentas
+      jsonPointers: [/spec/replicas]
+    - group: apps
+      kind: Deployment
+      name: transferencias
+      jsonPointers: [/spec/replicas]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nubebank-plataforma
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/cabud-bit/nubebank.git
+    targetRevision: main
+    path: plataforma
+    directory:
+      recurse: true
+      include: "{iam/keycloak.yaml,eventos/10-kafka.yaml,eventos/20-topics-usuarios.yaml}"
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: false       # plataforma: borrar un clúster de Kafka nunca debe ser automático
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.spec.containers[].image

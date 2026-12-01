@@ -1,0 +1,159 @@
+# =====================================================================
+#  DISPARADOR: git push -> pipeline (por sondeo, "polling")
+# =====================================================================
+# Lo habitual es un WEBHOOK: GitHub llama al clúster en cada push (Tekton
+# Triggers + EventListener). Pero este clúster vive en un PC: GitHub no puede
+# llegar a él. Alternativa: el clúster PREGUNTA a GitHub cada 2 minutos.
+#
+#   1. ¿Cuál es el último commit de main?          (API de GitHub)
+#   2. ¿Es distinto del último que procesamos?    (ConfigMap ci-estado)
+#   3. ¿Qué archivos cambiaron entre ambos?        (API compare)
+#   4. Por cada servicio con cambios en servicios/<servicio>/ -> un PipelineRun
+#      (los cambios de YAML los aplica Argo CD; el pipeline es para el CÓDIGO).
+#
+# Este pod SÍ habla con la API de Kubernetes (crea PipelineRuns), por eso
+# es el único con su token montado y con permisos MÍNIMOS (Role de abajo).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-disparador
+  namespace: nubebank-dev
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-disparador
+  namespace: nubebank-dev
+rules:
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns]
+    verbs: [create, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [ci-estado]      # solo SU ConfigMap, ningún otro
+    verbs: [get, update, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-disparador
+  namespace: nubebank-dev
+subjects:
+  - { kind: ServiceAccount, name: ci-disparador, namespace: nubebank-dev }
+roleRef:
+  { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-disparador }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ci-disparador-script
+  namespace: nubebank-dev
+data:
+  disparador.js: |
+    // Sondea GitHub y crea PipelineRuns para los servicios modificados.
+    const fs = require("fs");
+    const REPO = process.env.REPO;                         // "cabud-bit/nubebank"
+    const RAMA = process.env.RAMA || "main";
+    const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones"];
+    const NS = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8");
+    const TOKEN = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/token", "utf8");
+    const K8S = "https://kubernetes.default.svc";
+    // La CA del clúster se confía vía NODE_EXTRA_CA_CERTS (variable del contenedor:
+    // Node la lee al ARRANCAR, no sirve definirla aquí dentro).
+
+    const gh = async (ruta) => {
+      const r = await fetch(`https://api.github.com/repos/${REPO}${ruta}`, { headers: { "User-Agent": "nubebank-ci", Accept: "application/vnd.github+json" } });
+      if (!r.ok) throw new Error(`GitHub ${r.status} en ${ruta}`);
+      return r.json();
+    };
+    const k8s = async (metodo, ruta, cuerpo, tipo = "application/json") => {
+      const r = await fetch(K8S + ruta, { method: metodo, headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": tipo }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+      if (!r.ok && r.status !== 404) throw new Error(`Kubernetes ${r.status} en ${metodo} ${ruta}: ${await r.text()}`);
+      return r.status === 404 ? null : r.json();
+    };
+
+    (async () => {
+      const ultimo = (await gh(`/commits/${RAMA}`)).sha;
+      const cm = await k8s("GET", `/api/v1/namespaces/${NS}/configmaps/ci-estado`);
+      const procesado = cm?.data?.ultimoCommit;
+      const guardar = (sha) => cm
+        ? k8s("PATCH", `/api/v1/namespaces/${NS}/configmaps/ci-estado`, { data: { ultimoCommit: sha } }, "application/merge-patch+json")
+        : k8s("POST", `/api/v1/namespaces/${NS}/configmaps`, { metadata: { name: "ci-estado" }, data: { ultimoCommit: sha } });
+
+      if (!procesado) { await guardar(ultimo); console.log(`Primera ejecución: línea base en ${ultimo.slice(0, 8)} (no se construye nada).`); return; }
+      if (procesado === ultimo) { console.log(`Sin cambios (${ultimo.slice(0, 8)}).`); return; }
+
+      const cmp = await gh(`/compare/${procesado}...${ultimo}`);
+      const cambiados = new Set();
+      for (const f of cmp.files || []) {
+        const m = f.filename.match(/^servicios\/([^/]+)\/(src|public|package(-lock)?\.json)/);
+        if (m && SERVICIOS.includes(m[1])) cambiados.add(m[1]);
+      }
+      console.log(`Nuevos commits ${procesado.slice(0, 8)}..${ultimo.slice(0, 8)} (${cmp.total_commits}). Servicios con cambios de código: ${[...cambiados].join(", ") || "ninguno"}`);
+
+      for (const servicio of cambiados) {
+        const pr = await k8s("POST", `/apis/tekton.dev/v1/namespaces/${NS}/pipelineruns`, {
+          apiVersion: "tekton.dev/v1", kind: "PipelineRun",
+          metadata: { generateName: `ci-${servicio}-`, labels: { "nubebank.io/servicio": servicio, "nubebank.io/commit": ultimo.slice(0, 8) } },
+          spec: {
+            pipelineRef: { name: "nubebank-ci" },
+            taskRunTemplate: { serviceAccountName: "pipeline" },
+            params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }],
+            workspaces: [{ name: "fuente", emptyDir: {} }],
+          },
+        });
+        console.log(`  -> PipelineRun ${pr.metadata.name}`);
+      }
+      await guardar(ultimo);   // se marca como procesado solo si todo lo anterior funcionó
+    })().catch((e) => { console.error("ERROR:", e.message); process.exit(1); });
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ci-disparador
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/name: ci-disparador
+    app.kubernetes.io/part-of: nubebank
+spec:
+  schedule: "*/2 * * * *"            # cada 2 minutos (la API anónima de GitHub permite 60 llamadas/hora)
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 90
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ci-disparador
+        spec:
+          serviceAccountName: ci-disparador
+          automountServiceAccountToken: true     # el único que lo necesita: crea PipelineRuns
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: disparador
+              image: image-registry.openshift-image-registry.svc:5000/openshift/nodejs:22-ubi9-minimal
+              command: ["node", "/script/disparador.js"]
+              env:
+                - { name: REPO, value: cabud-bit/nubebank }
+                - { name: RAMA, value: main }
+                - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: script, mountPath: /script }
+              resources:
+                requests: { cpu: 20m, memory: 64Mi }
+                limits: { cpu: 200m, memory: 128Mi }
+          volumes:
+            - name: script
+              configMap: { name: ci-disparador-script }

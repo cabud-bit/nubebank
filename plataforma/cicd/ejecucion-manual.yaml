@@ -1,0 +1,18 @@
+# Lanzar el pipeline a mano para un servicio:
+#   oc create -f plataforma/cicd/ejecucion-manual.yaml      (create, no apply: generateName)
+# Cambia "servicio" según lo que quieras construir.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: ci-manual-
+  namespace: nubebank-dev
+spec:
+  pipelineRef: { name: nubebank-ci }
+  taskRunTemplate:
+    serviceAccountName: pipeline
+  params:
+    - { name: servicio, value: clientes }
+    - { name: revision, value: main }
+  workspaces:
+    - name: fuente
+      emptyDir: {}      # volumen temporal por Task: sin PVC ni affinity assistant

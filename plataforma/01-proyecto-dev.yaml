@@ -18,8 +18,11 @@ metadata:
     # Más adelante las usarán NetworkPolicies, monitoreo y GitOps.
     banco: nubebank
     entorno: dev
+    argocd.argoproj.io/managed-by: openshift-gitops   # fase 7: Argo CD puede gestionar este proyecto
   annotations:
     openshift.io/display-name: "NubeBank - Desarrollo"
+    operator.tekton.dev/prune.resources: pipelinerun   # fase 7: limpieza automática de ejecuciones
+    operator.tekton.dev/prune.keep: "5"
     openshift.io/description: "Banco ficticio para aprender arquitectura de microservicios"
 ---
 # ResourceQuota: el TECHO de todo el proyecto.
@@ -37,7 +40,7 @@ spec:
     limits.cpu: "12"             # suma de CPU máxima (fase 5: era 8; con Auditoría y Notificaciones no alcanzaba)
     limits.memory: 16Gi          # suma de memoria máxima
     pods: "40"
-    persistentvolumeclaims: "10"
+    persistentvolumeclaims: "20"     # fase 7: cada ejecución del pipeline usa un disco temporal (se guardan las 5 últimas)
     requests.storage: 50Gi
     services.loadbalancers: "0"  # en CRC no hay balanceadores externos
 ---
