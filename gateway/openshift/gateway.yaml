@@ -206,7 +206,7 @@ spec:
               value: "1"
             # Límite de peticiones por IP a /api (ver gateway.conf.template).
             - name: LIMITE_API
-              value: "300r/s"   # TEMPORAL fase 8 (experimentos de caos): volver a 10r/s al terminar
+              value: "5000r/s"  # TEMPORAL fase 8 (experimentos de caos): volver a 10r/s al terminar
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
