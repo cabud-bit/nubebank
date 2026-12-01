@@ -16,7 +16,8 @@ const { autenticar, exigirRol, tieneRol } = require("./auth");
 const publicador = require("./publicador");
 // Métrica de SEGURIDAD: un pico de intentos de operar cuentas ajenas es una señal de ataque.
 const accesoIndebido = metricas.crearContador("nubebank_intentos_acceso_indebido_total",
-  "Intentos de operar sobre recursos de otro cliente (403)", ["operacion"]);
+  "Intentos de operar sobre recursos de otro cliente (403)", ["operacion"],
+  [{ operacion: "transferir_desde_cuenta_ajena" }]);
 
 const cfg = {
   port: Number(process.env.PORT || 8080),

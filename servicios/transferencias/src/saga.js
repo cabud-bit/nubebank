@@ -26,9 +26,11 @@ const TERMINALES = ["COMPLETADA", "RECHAZADA", "REVERSADA"];
 // Métricas de negocio
 const metricas = require("./metricas");
 const finalizadas = metricas.crearContador("nubebank_transferencias_finalizadas_total",
-  "Transferencias que llegaron a un estado final", ["estado", "moneda"]);
+  "Transferencias que llegaron a un estado final", ["estado", "moneda"],
+  TERMINALES.flatMap((estado) => ["CLP", "USD"].map((moneda) => ({ estado, moneda }))));
 const montoTransferido = metricas.crearContador("nubebank_transferencias_monto_total",
-  "Suma de montos de transferencias COMPLETADAS (en la unidad de cada moneda)", ["moneda"]);
+  "Suma de montos de transferencias COMPLETADAS (en la unidad de cada moneda)", ["moneda"],
+  [{ moneda: "CLP" }, { moneda: "USD" }]);
 // Solo para experimentos: pausa entre el débito y el crédito (ventana para "romper" cosas).
 const PAUSA_CAOS_MS = Number(process.env.CAOS_PAUSA_MS || 0);
 const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));

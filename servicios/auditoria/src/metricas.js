@@ -46,7 +46,17 @@ function exponer(app) {
   });
 }
 
-const crearContador = (name, help, labelNames = []) => new client.Counter({ name, help, labelNames, registers: [registro] });
+// Contador con etiquetas. "iniciales": combinaciones de etiquetas que se crean en 0
+// al arrancar. LECCIÓN DE LA FASE 6: una serie que "nace" ya con valor (p. ej. 5)
+// no tiene valor anterior, y increase()/rate() la cuentan como 0 -> una alerta
+// basada en increase() NO se dispara con el primer incidente. Inicializar en 0
+// garantiza que el primer aumento se vea.
+const crearContador = (name, help, labelNames = [], iniciales = []) => {
+  const c = new client.Counter({ name, help, labelNames, registers: [registro] });
+  if (!labelNames.length) c.inc(0);
+  for (const etiquetas of iniciales) c.inc(etiquetas, 0);
+  return c;
+};
 const crearGauge = (name, help, collect) => new client.Gauge({ name, help, registers: [registro], collect });
 
 module.exports = { medirHttp, exponer, crearContador, crearGauge };

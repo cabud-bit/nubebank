@@ -16,11 +16,11 @@ const { autenticar, exigirRol, tieneRol, tokenDeServicio } = require("./auth");
 
 // Métricas de negocio
 const movimientosTotal = metricas.crearContador("nubebank_movimientos_total",
-  "Depósitos y retiros aplicados", ["tipo"]);
+  "Depósitos y retiros aplicados", ["tipo"], [{ tipo: "DEPOSITO" }, { tipo: "RETIRO" }]);
 const movimientosRepetidos = metricas.crearContador("nubebank_movimientos_idempotentes_total",
-  "Movimientos reintentados que la idempotencia NO volvió a aplicar", ["tipo"]);
+  "Movimientos reintentados que la idempotencia NO volvió a aplicar", ["tipo"], [{ tipo: "DEPOSITO" }, { tipo: "RETIRO" }]);
 const rechazosTotal = metricas.crearContador("nubebank_movimientos_rechazados_total",
-  "Movimientos rechazados por reglas de negocio", ["motivo"]);
+  "Movimientos rechazados por reglas de negocio", ["motivo"], [{ motivo: "saldo_insuficiente" }]);
 
 const cfg = {
   port: Number(process.env.PORT || 8080),

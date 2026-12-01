@@ -62,7 +62,7 @@ function avisos(ev) {
 
 // ---------- Estado en memoria ----------
 const stats = { enviadas: 0, eventosIgnorados: 0, duplicadosIgnorados: 0, conectado: false };
-const enviadasTotal = metricas.crearContador("nubebank_notificaciones_enviadas_total", "Avisos enviados a clientes", ["canal"]);
+const enviadasTotal = metricas.crearContador("nubebank_notificaciones_enviadas_total", "Avisos enviados a clientes", ["canal"], [{ canal: "push" }, { canal: "email" }]);
 const recientes = [];                    // últimas 100 notificaciones (para el back-office)
 const vistos = new Set(); const ordenVistos = [];
 function marcarVisto(id) {

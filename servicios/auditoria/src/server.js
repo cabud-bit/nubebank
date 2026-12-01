@@ -73,7 +73,8 @@ async function iniciarBd() {
 // ---------- Consumidor Kafka ----------
 const stats = { guardados: 0, duplicadosIgnorados: 0, conectado: false, particiones: [] };
 const eventosConsumidos = metricas.crearContador("nubebank_eventos_consumidos_total",
-  "Eventos leídos de Kafka (guardado = nuevo, duplicado = ignorado por idempotencia)", ["resultado"]);
+  "Eventos leídos de Kafka (guardado = nuevo, duplicado = ignorado por idempotencia)", ["resultado"],
+  [{ resultado: "guardado" }, { resultado: "duplicado" }]);
 let consumidor = null;
 
 async function iniciarConsumidor() {

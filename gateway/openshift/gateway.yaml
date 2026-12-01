@@ -42,8 +42,9 @@ data:
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
 
-    # --- Rate limiting: 10 peticiones/seg por IP, ráfagas de hasta 20 ---
-    limit_req_zone $binary_remote_addr zone=api_por_ip:10m rate=10r/s;
+    # --- Rate limiting por IP (valor desde la variable LIMITE_API, normalmente 10r/s) ---
+    # Configurable para poder subirlo SOLO durante una prueba de carga y volverlo después.
+    limit_req_zone $binary_remote_addr zone=api_por_ip:10m rate=${LIMITE_API};
     limit_req_status 429;
 
     # --- Logs JSON ---
@@ -203,6 +204,9 @@ spec:
             # Pide al entrypoint que exporte NGINX_LOCAL_RESOLVERS (DNS del pod).
             - name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS
               value: "1"
+            # Límite de peticiones por IP a /api (ver gateway.conf.template).
+            - name: LIMITE_API
+              value: "10r/s"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

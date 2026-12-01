@@ -20,7 +20,7 @@ nubebank/
 | 3. Comunicación  | ✅ | **Transferencias** + API Gateway |
 | 4. Seguridad     | ✅ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
 | 5. Eventos       | ✅ | Kafka, Notificaciones, Auditoría |
-| 6. Operación     | ⏳ | Métricas, alertas, autoescalado |
+| 6. Operación     | ✅ | Métricas, alertas, autoescalado |
 | 7. DevOps        | ⏳ | Pipelines y GitOps |
 | 8. Resiliencia   | ⏳ | Caos controlado, idempotencia |
 
@@ -183,4 +183,37 @@ Puesta en marcha de un grupo de consumidores nuevo que NO debe procesar la histo
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server ... --group notificaciones --topic transferencias.eventos --reset-offsets --to-latest --execute
+```
+
+
+## Paso 7: Operación (métricas, alertas, dashboard, autoescalado)
+
+Requisito en CRC: `crc config set enable-cluster-monitoring true` y reiniciar.
+
+```powershell
+oc apply -f plataforma/observabilidad/00-monitoreo-usuarios.yaml   # Prometheus para aplicaciones
+oc apply -f plataforma/observabilidad/10-recoleccion.yaml          # ServiceMonitor, PodMonitor, NetworkPolicy
+oc apply -f plataforma/observabilidad/20-alertas.yaml              # 7 alertas (PrometheusRule)
+oc apply -f plataforma/observabilidad/30-autoescalado.yaml         # HPA clientes, cuentas, transferencias
+oc apply -f plataforma/observabilidad/40-dashboard.yaml            # Observe -> Dashboards -> "NubeBank - Operación"
+```
+
+Cada servicio expone `GET /metrics` (solo dentro del clúster; el gateway lo bloquea).
+
+| Alerta | Severidad | Qué significa |
+|--------|-----------|---------------|
+| NubeBankSagasAtascadas | critical | Transferencias detenidas a mitad de camino (dinero en tránsito) |
+| NubeBankOutboxSinPublicar | warning | Eventos sin publicar en Kafka hace > 2 min |
+| NubeBankServicioCaido | critical | Prometheus no puede leer un pod |
+| NubeBankErroresServidor | critical | > 5 % de respuestas 5xx |
+| NubeBankLatenciaAlta | warning | p95 > 500 ms durante 10 min |
+| NubeBankIntentosAccesoIndebido | warning | > 5 intentos de operar cuentas ajenas en 5 min |
+| NubeBankConsumidorAtrasado | warning | Un grupo de Kafka con > 10 eventos sin procesar |
+
+Prueba de carga (sube el límite del gateway SOLO durante la prueba):
+
+```powershell
+oc set env deploy/gateway LIMITE_API=5000r/s
+node herramientas/carga.js <token> 240 60 /api/transferencias
+oc set env deploy/gateway LIMITE_API=10r/s
 ```
