@@ -21,7 +21,7 @@ nubebank/
 | 4. Seguridad     | ✅ | Auth (Keycloak), TLS, RBAC, NetworkPolicies |
 | 5. Eventos       | ✅ | Kafka, Notificaciones, Auditoría |
 | 6. Operación     | ✅ | Métricas, alertas, autoescalado |
-| 7. DevOps        | ⏳ | Pipelines y GitOps |
+| 7. DevOps        | ✅ | Pipelines y GitOps |
 | 8. Resiliencia   | ⏳ | Caos controlado, idempotencia |
 
 ## Paso 1: el proyecto
@@ -217,3 +217,32 @@ oc set env deploy/gateway LIMITE_API=5000r/s
 node herramientas/carga.js <token> 240 60 /api/transferencias
 oc set env deploy/gateway LIMITE_API=10r/s
 ```
+
+
+## Paso 8: DevOps (Tekton + Argo CD)
+
+```
+git push ──┬──► Argo CD (sondea GitHub cada ~3 min) ──► aplica los YAML, revierte cambios a mano
+           └──► CronJob ci-disparador (cada 2 min) ──► PipelineRun por servicio con código cambiado
+                    clonar-y-verificar (npm ci, sintaxis, npm audit) ──► construir (S2I, etiqueta <sha>) ──► desplegar
+```
+
+Instalación (una vez, equipo de plataforma):
+
+```powershell
+oc apply -f plataforma/cicd/00-operators.yaml            # OpenShift Pipelines + OpenShift GitOps
+oc label namespace nubebank-dev nubebank-iam nubebank-eventos argocd.argoproj.io/managed-by=openshift-gitops
+oc apply -f plataforma/01-proyecto-dev.yaml              # cuota/límites: fuera de Argo CD a propósito
+oc apply -f plataforma/gitops/aplicaciones.yaml          # desde aquí, Argo CD aplica todo lo demás desde GitHub
+```
+
+Desde entonces **los cambios se hacen con commits**, no con `oc apply`:
+
+| Quiero cambiar… | Hago… | Lo aplica… |
+|---|---|---|
+| Código de un servicio (`servicios/<x>/src`, `public`, `package*.json`) | commit + push | Pipeline (≈ 3 min) |
+| Configuración (YAML en `servicios/*/openshift`, `gateway`, `plataforma/...`) | commit + push | Argo CD (≈ 3 min) |
+| Algo "a mano" con `oc` | ✘ | Argo CD lo revierte en segundos |
+
+Pipeline a mano: `oc create -f plataforma/cicd/ejecucion-manual.yaml`.
+Consola: *Pipelines → PipelineRuns* (proyecto nubebank-dev) y Argo CD desde el menú de aplicaciones (ícono de cuadrícula) → *Cluster Argo CD*.
