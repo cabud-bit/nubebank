@@ -1,0 +1,20 @@
+# =====================================================================
+#  Plugins de la consola web de OpenShift
+# =====================================================================
+# Cada Operator trae un "plugin" que agrega sus menús a la consola, pero hay
+# que HABILITARLO aquí. Sin esto, Tekton y Argo CD funcionan igual, pero la
+# consola no muestra el menú "Pipelines" ni las vistas de GitOps.
+#
+# Es configuración de CLÚSTER (la aplica el equipo de plataforma, no Argo CD):
+#   oc apply -f plataforma/cicd/05-plugins-consola.yaml
+# Se guarda en Git para que un clúster nuevo quede igual (portabilidad).
+apiVersion: operator.openshift.io/v1
+kind: Console
+metadata:
+  name: cluster
+spec:
+  plugins:
+    - networking-console-plugin
+    - monitoring-plugin
+    - pipelines-console-plugin    # menú "Pipelines" (OpenShift Pipelines / Tekton)
+    - gitops-plugin               # vistas de GitOps (OpenShift GitOps / Argo CD)
