@@ -143,7 +143,10 @@ app.get("/salud/listo", async (req, res) => {
   }
 });
 
-app.get("/api/info", (req, res) => res.json({ servicio: "clientes", version: "1.1.0", pod: os.hostname() }));
+// La versión sale del package.json (una sola fuente de verdad; antes estaba
+// escrita a mano aquí y se había desactualizado).
+const { version } = require("../package.json");
+app.get("/api/info", (req, res) => res.json({ servicio: "clientes", version, pod: os.hostname() }));
 
 // Desde aquí, TODA ruta de clientes exige un token válido.
 // Permisos:
