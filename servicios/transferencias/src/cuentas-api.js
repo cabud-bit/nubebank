@@ -32,14 +32,24 @@ async function llamar(metodo, ruta, { body, clave, requestId } = {}) {
   const headers = { "X-Request-Id": requestId || "", Authorization: `Bearer ${token}` };
   if (body) headers["Content-Type"] = "application/json";
   if (clave) headers["Idempotency-Key"] = clave;
+  // Fase 8: UN reintento rápido si la CONEXIÓN falla (p. ej. justo se reemplazaba un
+  // pod de Cuentas). Es seguro porque todas estas llamadas son idempotentes: GETs, o
+  // POSTs con Idempotency-Key (Cuentas no aplica dos veces el mismo movimiento).
+  // NO se reintenta un timeout: Cuentas pudo haber recibido la petición y seguir
+  // procesándola; eso lo resuelven la saga y el recuperador más tarde.
   let r;
-  try {
-    r = await fetch(CUENTAS_URL + ruta, {
-      method: metodo, headers, body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (err) {
-    throw new ErrorTransitorio(`Cuentas no respondió: ${err.message}`);
+  for (let intento = 1; ; intento++) {
+    try {
+      r = await fetch(CUENTAS_URL + ruta, {
+        method: metodo, headers, body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      const esTimeout = err.name === "TimeoutError";
+      if (intento < 2 && !esTimeout) { await new Promise((ok) => setTimeout(ok, 200)); continue; }
+      throw new ErrorTransitorio(`Cuentas no respondió: ${err.message}`);
+    }
   }
   const data = await r.json().catch(() => ({}));
   if (r.ok) return data;

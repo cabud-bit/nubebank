@@ -76,6 +76,12 @@ spec:
               valueFrom: { secretKeyRef: { name: oidc-svc-cuentas, key: client-id } }
             - name: OIDC_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: oidc-svc-cuentas, key: client-secret } }
+          # Fase 8: al apagarse, esperar 5 s ANTES de cerrar el servidor. En ese tiempo el
+          # pod sale de los endpoints del Service y los clientes dejan de enviarle tráfico.
+          # Sin esto, una actualización con tráfico produce errores 503 (lo medimos).
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

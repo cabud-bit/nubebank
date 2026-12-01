@@ -84,6 +84,12 @@ spec:
               valueFrom: { secretKeyRef: { name: kafka-transferencias, key: username } }
             - name: KAFKA_PASSWORD
               valueFrom: { secretKeyRef: { name: kafka-transferencias, key: password } }
+          # Fase 8: al apagarse, esperar 5 s ANTES de cerrar el servidor. En ese tiempo el
+          # pod sale de los endpoints del Service y los clientes dejan de enviarle tráfico.
+          # Sin esto, una actualización con tráfico produce errores 503 (lo medimos).
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }

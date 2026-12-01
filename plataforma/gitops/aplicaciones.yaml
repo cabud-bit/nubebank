@@ -30,7 +30,7 @@ spec:
     path: .
     directory:
       recurse: true
-      include: "{servicios/*/openshift/*.yaml,gateway/openshift/*.yaml,plataforma/0[45]-*.yaml,plataforma/observabilidad/[123]0-*.yaml,plataforma/cicd/[12]0-*.yaml}"
+      include: "{servicios/*/openshift/*.yaml,gateway/openshift/*.yaml,plataforma/0[4-6]-*.yaml,plataforma/observabilidad/[123]0-*.yaml,plataforma/cicd/[12]0-*.yaml}"
       exclude: "{servicios/*/openshift/50-*.yaml}"
   destination:
     server: https://kubernetes.default.svc

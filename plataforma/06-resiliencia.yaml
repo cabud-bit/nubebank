@@ -1,0 +1,47 @@
+# =====================================================================
+#  PodDisruptionBudgets (PDB): presupuesto de interrupciones VOLUNTARIAS
+# =====================================================================
+# Interrupciones voluntarias = las que provocamos nosotros o la plataforma:
+# drenar un nodo para actualizar OpenShift, mover pods, etc. El PDB le dice
+# a Kubernetes: "nunca dejes este servicio con menos de N pods listos por una
+# operación voluntaria; espera a que el reemplazo esté listo".
+# (No protege de fallos involuntarios —un nodo que se quema—: para eso están
+#  las réplicas repartidas en varios nodos/zonas.)
+#
+# ⚠️ Notificaciones tiene 1 sola réplica: un PDB minAvailable: 1 sobre ella
+# BLOQUEARÍA para siempre el drenado del nodo. Por eso no lleva PDB: la decisión
+# consciente es "tolera unos segundos sin avisos; Kafka los guarda".
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: gateway, namespace: nubebank-dev }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app.kubernetes.io/name: gateway } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: clientes, namespace: nubebank-dev }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app.kubernetes.io/name: clientes } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: cuentas, namespace: nubebank-dev }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app.kubernetes.io/name: cuentas } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: transferencias, namespace: nubebank-dev }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app.kubernetes.io/name: transferencias } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: auditoria, namespace: nubebank-dev }
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app.kubernetes.io/name: auditoria } }
