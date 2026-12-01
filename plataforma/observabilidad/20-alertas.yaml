@@ -1,0 +1,82 @@
+# =====================================================================
+#  ALERTAS (PrometheusRule)
+# =====================================================================
+# Una buena alerta responde: ¿hay un CLIENTE afectado, o lo estará pronto?
+# Se alerta por SÍNTOMAS (errores, latencia, dinero atascado), no por causas
+# (CPU al 80 % no es un problema si nadie lo nota).
+#   severity: critical -> despertar a alguien.   warning -> revisar en horario laboral.
+# "for": la condición debe mantenerse ese tiempo (evita alertas por picos de 1 segundo).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nubebank-alertas
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/part-of: nubebank
+spec:
+  groups:
+    - name: nubebank.dinero
+      rules:
+        - alert: NubeBankSagasAtascadas
+          # max(): las 2 réplicas reportan el mismo valor (misma base de datos)
+          expr: max(nubebank_sagas_atascadas) > 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Hay transferencias detenidas a mitad de camino (dinero en tránsito)"
+            description: "{{ $value }} transferencias llevan más de 60 s en PENDIENTE/DEBITADA/COMPENSANDO. Revisar el servicio Cuentas y los logs del recuperador."
+        - alert: NubeBankOutboxSinPublicar
+          expr: max(nubebank_outbox_eventos_pendientes) > 0
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: "Eventos de transferencias sin publicar en Kafka"
+            description: "{{ $value }} eventos esperan en la outbox hace más de 2 minutos. Auditoría y Notificaciones no se están enterando. ¿Kafka caído?"
+    - name: nubebank.servicio
+      rules:
+        - alert: NubeBankServicioCaido
+          expr: up{namespace="nubebank-dev"} == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Prometheus no puede leer las métricas de {{ $labels.service }} ({{ $labels.pod }})"
+        - alert: NubeBankErroresServidor
+          expr: |
+            sum by (servicio) (rate(http_server_duracion_segundos_count{estado=~"5.."}[5m]))
+              / sum by (servicio) (rate(http_server_duracion_segundos_count[5m])) > 0.05
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "Más del 5 % de errores 5xx en {{ $labels.servicio }}"
+        - alert: NubeBankLatenciaAlta
+          expr: |
+            histogram_quantile(0.95, sum by (le, servicio) (rate(http_server_duracion_segundos_bucket[5m]))) > 0.5
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "El 5 % más lento de las peticiones a {{ $labels.servicio }} tarda más de 500 ms"
+    - name: nubebank.seguridad
+      rules:
+        - alert: NubeBankIntentosAccesoIndebido
+          expr: sum(increase(nubebank_intentos_acceso_indebido_total[5m])) > 5
+          labels: { severity: warning }
+          annotations:
+            summary: "Varios intentos de operar cuentas ajenas en 5 minutos: posible ataque (IDOR)"
+---
+# Las métricas de Kafka viven en otro proyecto: su regla va allí.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nubebank-alertas-kafka
+  namespace: nubebank-eventos
+spec:
+  groups:
+    - name: nubebank.eventos
+      rules:
+        - alert: NubeBankConsumidorAtrasado
+          expr: sum by (consumergroup) (kafka_consumergroup_lag{topic="transferencias.eventos"}) > 10
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "El grupo {{ $labels.consumergroup }} tiene {{ $value }} eventos sin procesar"
+            description: "Si es 'notificaciones', los clientes no reciben sus avisos. ¿El servicio está caído o es muy lento?"

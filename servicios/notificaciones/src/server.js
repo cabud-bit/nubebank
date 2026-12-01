@@ -24,6 +24,7 @@
 //    es aceptable; para mover dinero, NO lo sería.
 
 const express = require("express");
+const metricas = require("./metricas");
 const os = require("os");
 const { crearKafka, TOPIC_TRANSFERENCIAS } = require("./kafka");
 const { autenticar, exigirRol } = require("./auth");
@@ -61,6 +62,7 @@ function avisos(ev) {
 
 // ---------- Estado en memoria ----------
 const stats = { enviadas: 0, eventosIgnorados: 0, duplicadosIgnorados: 0, conectado: false };
+const enviadasTotal = metricas.crearContador("nubebank_notificaciones_enviadas_total", "Avisos enviados a clientes", ["canal"]);
 const recientes = [];                    // últimas 100 notificaciones (para el back-office)
 const vistos = new Set(); const ordenVistos = [];
 function marcarVisto(id) {
@@ -89,6 +91,7 @@ async function iniciarConsumidor() {
           log("info", "notificación enviada", { ...a, evento: ev.id, transferencia: ev.transferenciaId, requestId: ev.requestId, particion: partition });
           recientes.unshift({ ...a, fecha: new Date().toISOString(), evento: ev.id, transferencia: ev.transferenciaId, pod: os.hostname() });
           stats.enviadas++;
+          enviadasTotal.inc({ canal: a.canal });
         }
         recientes.length = Math.min(recientes.length, 100);
         marcarVisto(ev.id);
@@ -103,6 +106,8 @@ async function iniciarConsumidor() {
 
 // ---------- API ----------
 const app = express();
+app.use(metricas.medirHttp);   // latencia y conteo de cada petición
+metricas.exponer(app);        // GET /metrics para Prometheus
 app.get("/salud/vivo", (req, res) => res.json({ estado: "vivo" }));
 app.get("/salud/listo", (req, res) => res.json({ estado: "listo" }));
 app.get("/api/notificaciones/info", (req, res) =>

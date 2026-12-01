@@ -1,0 +1,19 @@
+# =====================================================================
+#  Activar el monitoreo de "user workloads" (nuestras aplicaciones)
+# =====================================================================
+# OpenShift trae Prometheus para monitorear la PLATAFORMA (openshift-monitoring).
+# Esto activa una segunda instancia para las APLICACIONES de los usuarios
+# (openshift-user-workload-monitoring): cada equipo declara en su proyecto
+# QUÉ raspar (ServiceMonitor/PodMonitor) y QUÉ alertar (PrometheusRule),
+# sin tocar la configuración central. Todo se consulta desde la consola en
+# Observe -> Metrics / Alerts / Dashboards.
+#
+# Requisito en CRC: crc config set enable-cluster-monitoring true  (y reiniciar)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-monitoring-config
+  namespace: openshift-monitoring
+data:
+  config.yaml: |
+    enableUserWorkload: true

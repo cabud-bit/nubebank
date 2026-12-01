@@ -21,6 +21,9 @@
 const os = require("os");
 const { pool } = require("./db");
 const { crearKafka, TOPIC_TRANSFERENCIAS } = require("./kafka");
+const metricas = require("./metricas");
+const publicadosTotal = metricas.crearContador("nubebank_eventos_publicados_total", "Eventos publicados en Kafka desde la outbox");
+const erroresPublicacion = metricas.crearContador("nubebank_eventos_errores_publicacion_total", "Intentos fallidos de publicar en Kafka");
 
 let productor = null;
 let conectado = false;
@@ -100,11 +103,13 @@ async function publicarPendientes(log) {
     await c.query("UPDATE transferencia_eventos SET publicado_en = now() WHERE id = ANY($1)", [r.rows.map((x) => x.id)]);
     await c.query("COMMIT");
     stats.publicados += r.rowCount;
+    publicadosTotal.inc(r.rowCount);
     stats.ultimoError = null;
     log("info", "eventos publicados en Kafka", { cantidad: r.rowCount, desdeId: r.rows[0].id, hastaId: r.rows.at(-1).id });
   } catch (err) {
     await c.query("ROLLBACK").catch(() => {});
     stats.ultimoError = err.message;
+    erroresPublicacion.inc();
     log("warn", "no se pudieron publicar eventos; quedan en la outbox y se reintentará", { error: err.message });
   } finally {
     c.release();

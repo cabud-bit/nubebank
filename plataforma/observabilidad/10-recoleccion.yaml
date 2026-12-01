@@ -1,0 +1,61 @@
+# =====================================================================
+#  QUÉ raspa Prometheus (ServiceMonitor / PodMonitor)
+# =====================================================================
+# Un ServiceMonitor le dice a Prometheus: "busca los Services con estas
+# etiquetas y raspa su puerto 'http' en /metrics cada 30 s". Si mañana se
+# agrega un servicio con las mismas etiquetas, se monitorea solo.
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nubebank-servicios
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/part-of: nubebank
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [clientes, cuentas, transferencias, auditoria, notificaciones]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+---
+# Kafka Exporter (lo despliega el operator: ver kafkaExporter en 10-kafka.yaml).
+# Publica, entre otras, kafka_consumergroup_lag: cuántos eventos le faltan
+# por leer a cada grupo de consumidores.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kafka-exporter
+  namespace: nubebank-eventos
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/name: nubebank-kafka-exporter
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      path: /metrics
+      interval: 30s
+---
+# Con "denegar todo por defecto" en nubebank-dev, Prometheus también
+# necesita permiso de red para raspar los pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-monitoreo
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [clientes, cuentas, transferencias, auditoria, notificaciones]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { network.openshift.io/policy-group: monitoring }
+      ports: [{ port: 8080, protocol: TCP }]

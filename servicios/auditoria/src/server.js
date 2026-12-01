@@ -13,6 +13,7 @@
 // NOTHING hace que procesarlo dos veces tenga el mismo efecto que una.
 
 const express = require("express");
+const metricas = require("./metricas");
 const crypto = require("crypto");
 const os = require("os");
 const { Pool } = require("pg");
@@ -71,6 +72,8 @@ async function iniciarBd() {
 
 // ---------- Consumidor Kafka ----------
 const stats = { guardados: 0, duplicadosIgnorados: 0, conectado: false, particiones: [] };
+const eventosConsumidos = metricas.crearContador("nubebank_eventos_consumidos_total",
+  "Eventos leídos de Kafka (guardado = nuevo, duplicado = ignorado por idempotencia)", ["resultado"]);
 let consumidor = null;
 
 async function iniciarConsumidor() {
@@ -95,6 +98,7 @@ async function iniciarConsumidor() {
            ON CONFLICT (id) DO NOTHING`,
           [ev.id, ev.tipo, ev.transferenciaId, ev.estado, ev.iniciadaPor, ev.cuentaOrigen, ev.cuentaDestino,
            ev.monto, ev.moneda, ev.requestId, ev, ev.fecha, partition, message.offset, os.hostname()]);
+        eventosConsumidos.inc({ resultado: r.rowCount ? "guardado" : "duplicado" });
         if (r.rowCount) stats.guardados++;
         else { stats.duplicadosIgnorados++; log("info", "evento repetido ignorado (idempotencia)", { id: ev.id }); }
         // Si el INSERT lanza error, eachMessage falla y el mensaje se reintenta:
@@ -110,6 +114,8 @@ async function iniciarConsumidor() {
 
 // ---------- API ----------
 const app = express();
+app.use(metricas.medirHttp);   // latencia y conteo de cada petición
+metricas.exponer(app);        // GET /metrics para Prometheus
 app.use((req, res, next) => {
   req.id = req.get("X-Request-Id") || crypto.randomUUID();
   res.set("X-Request-Id", req.id);

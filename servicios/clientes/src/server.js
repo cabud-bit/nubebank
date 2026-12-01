@@ -13,6 +13,7 @@
 //  - Borrado lógico: un banco casi nunca borra un cliente, lo da de baja.
 
 const express = require("express");
+const metricas = require("./metricas");
 const crypto = require("crypto");
 const os = require("os");
 const { MongoClient, ObjectId } = require("mongodb");
@@ -107,6 +108,8 @@ const filtroId = (id) => (ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { n
 
 // ---------- App ----------
 const app = express();
+app.use(metricas.medirHttp);   // latencia y conteo de cada petición
+metricas.exponer(app);        // GET /metrics para Prometheus
 app.use(express.json({ limit: "20kb" }));
 
 // Id de correlación: si viene de otro servicio se respeta; si no, se crea.

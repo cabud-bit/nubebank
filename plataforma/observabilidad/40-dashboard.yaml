@@ -1,0 +1,71 @@
+# =====================================================================
+#  Dashboard "NubeBank" en la consola de OpenShift (Observe -> Dashboards)
+# =====================================================================
+# Un ConfigMap con la etiqueta console.openshift.io/dashboard en el proyecto
+# openshift-config-managed aparece como dashboard en la consola.
+# Formato: subconjunto del JSON de Grafana (filas con paneles y consultas PromQL).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nubebank-dashboard
+  namespace: openshift-config-managed
+  labels:
+    console.openshift.io/dashboard: "true"
+data:
+  nubebank.json: |
+    {
+      "title": "NubeBank - Operación",
+      "rows": [
+        {
+          "title": "Salud del negocio",
+          "panels": [
+            { "title": "Transferencias completadas (última hora)", "type": "singlestat", "span": 3,
+              "targets": [{ "expr": "sum(increase(nubebank_transferencias_finalizadas_total{estado=\"COMPLETADA\"}[1h]))" }] },
+            { "title": "Sagas atascadas (dinero en tránsito)", "type": "singlestat", "span": 3,
+              "targets": [{ "expr": "max(nubebank_sagas_atascadas)" }] },
+            { "title": "Eventos esperando en la outbox", "type": "singlestat", "span": 3,
+              "targets": [{ "expr": "max(nubebank_outbox_eventos_pendientes)" }] },
+            { "title": "Avisos pendientes (lag notificaciones)", "type": "singlestat", "span": 3,
+              "targets": [{ "expr": "sum(kafka_consumergroup_lag{consumergroup=\"notificaciones\",topic=\"transferencias.eventos\"})" }] }
+          ]
+        },
+        {
+          "title": "Transferencias",
+          "panels": [
+            { "title": "Transferencias por minuto, por estado final", "type": "graph", "span": 6,
+              "targets": [{ "expr": "sum by (estado) (rate(nubebank_transferencias_finalizadas_total[5m])) * 60", "legendFormat": "{{estado}}" }] },
+            { "title": "Lag de los consumidores de Kafka", "type": "graph", "span": 6,
+              "targets": [{ "expr": "sum by (consumergroup) (kafka_consumergroup_lag{topic=\"transferencias.eventos\"})", "legendFormat": "{{consumergroup}}" }] }
+          ]
+        },
+        {
+          "title": "Servicios (RED: Rate, Errors, Duration)",
+          "panels": [
+            { "title": "Peticiones por segundo", "type": "graph", "span": 4,
+              "targets": [{ "expr": "sum by (servicio) (rate(http_server_duracion_segundos_count[2m]))", "legendFormat": "{{servicio}}" }] },
+            { "title": "Errores 5xx por segundo", "type": "graph", "span": 4,
+              "targets": [{ "expr": "sum by (servicio) (rate(http_server_duracion_segundos_count{estado=~\"5..\"}[2m]))", "legendFormat": "{{servicio}}" }] },
+            { "title": "Latencia p95 (segundos)", "type": "graph", "span": 4,
+              "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, servicio) (rate(http_server_duracion_segundos_bucket[2m])))", "legendFormat": "{{servicio}}" }] }
+          ]
+        },
+        {
+          "title": "Capacidad y autoescalado",
+          "panels": [
+            { "title": "Réplicas por servicio", "type": "graph", "span": 6,
+              "targets": [{ "expr": "kube_deployment_status_replicas_available{namespace=\"nubebank-dev\"}", "legendFormat": "{{deployment}}" }] },
+            { "title": "CPU por servicio (núcleos)", "type": "graph", "span": 6,
+              "targets": [{ "expr": "sum by (container) (rate(container_cpu_usage_seconds_total{namespace=\"nubebank-dev\",container!=\"\",container!=\"POD\"}[2m]))", "legendFormat": "{{container}}" }] }
+          ]
+        },
+        {
+          "title": "Seguridad",
+          "panels": [
+            { "title": "Intentos de operar cuentas ajenas (5 min)", "type": "graph", "span": 6,
+              "targets": [{ "expr": "sum(increase(nubebank_intentos_acceso_indebido_total[5m]))", "legendFormat": "intentos" }] },
+            { "title": "Movimientos rechazados por saldo insuficiente (5 min)", "type": "graph", "span": 6,
+              "targets": [{ "expr": "sum(increase(nubebank_movimientos_rechazados_total[5m]))", "legendFormat": "rechazos" }] }
+          ]
+        }
+      ]
+    }

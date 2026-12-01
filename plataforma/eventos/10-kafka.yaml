@@ -85,6 +85,13 @@ spec:
       default.replication.factor: 1
       min.insync.replicas: 1
       auto.create.topics.enable: false   # los topics se declaran (KafkaTopic), no aparecen por accidente
+  # Fase 6: exportador de métricas de Kafka (lag de consumidores, offsets...).
+  kafkaExporter:
+    topicRegex: ".*"
+    groupRegex: ".*"
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { cpu: 200m, memory: 128Mi }
   entityOperator:
     topicOperator:                       # convierte recursos KafkaTopic en topics reales
       resources:

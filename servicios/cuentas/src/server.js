@@ -8,10 +8,19 @@
 // cliente existe y está activo (no lee la base de datos de Clientes).
 
 const express = require("express");
+const metricas = require("./metricas");
 const crypto = require("crypto");
 const os = require("os");
 const { pool, migrar, enTransaccion } = require("./db");
 const { autenticar, exigirRol, tieneRol, tokenDeServicio } = require("./auth");
+
+// Métricas de negocio
+const movimientosTotal = metricas.crearContador("nubebank_movimientos_total",
+  "Depósitos y retiros aplicados", ["tipo"]);
+const movimientosRepetidos = metricas.crearContador("nubebank_movimientos_idempotentes_total",
+  "Movimientos reintentados que la idempotencia NO volvió a aplicar", ["tipo"]);
+const rechazosTotal = metricas.crearContador("nubebank_movimientos_rechazados_total",
+  "Movimientos rechazados por reglas de negocio", ["motivo"]);
 
 const cfg = {
   port: Number(process.env.PORT || 8080),
@@ -90,6 +99,8 @@ const vistaMov = (m) => ({
 
 // ---------- App ----------
 const app = express();
+app.use(metricas.medirHttp);   // latencia y conteo de cada petición
+metricas.exponer(app);        // GET /metrics para Prometheus
 app.use(express.json({ limit: "20kb" }));
 
 app.use((req, res, next) => {
@@ -244,6 +255,7 @@ async function aplicarMovimiento({ numero, tipo, monto, descripcion, clave, requ
       if (!upd.rowCount) {
         const e = await c.query("SELECT estado FROM cuentas WHERE numero_cuenta = $1", [numero]);
         if (e.rows[0].estado !== "ACTIVA") throw new ErrorNegocio(422, `La cuenta está ${e.rows[0].estado}`);
+        rechazosTotal.inc({ motivo: "saldo_insuficiente" });
         throw new ErrorNegocio(422, "Saldo insuficiente");
       }
 
@@ -274,6 +286,8 @@ function rutaMovimiento(tipo) {
       monto: req.body?.monto, descripcion: req.body?.descripcion ? String(req.body.descripcion).slice(0, 140) : null,
       clave: req.get("Idempotency-Key") || null, requestId: req.id,
     });
+    if (!repetido) movimientosTotal.inc({ tipo });
+    else movimientosRepetidos.inc({ tipo });
     if (!repetido) log("info", "movimiento aplicado", { requestId: req.id, numeroCuenta: req.params.numero, tipo, monto: mov.monto });
     res.status(repetido ? 200 : 201).set("Idempotent-Replay", String(repetido)).json(vistaMov(mov));
   };

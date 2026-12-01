@@ -6,6 +6,7 @@
 // el dinero en sí lo mueve el servicio Cuentas.
 
 const express = require("express");
+const metricas = require("./metricas");
 const crypto = require("crypto");
 const os = require("os");
 const { pool, migrar } = require("./db");
@@ -13,6 +14,9 @@ const { avanzar, TERMINALES } = require("./saga");
 const cuentas = require("./cuentas-api");
 const { autenticar, exigirRol, tieneRol } = require("./auth");
 const publicador = require("./publicador");
+// Métrica de SEGURIDAD: un pico de intentos de operar cuentas ajenas es una señal de ataque.
+const accesoIndebido = metricas.crearContador("nubebank_intentos_acceso_indebido_total",
+  "Intentos de operar sobre recursos de otro cliente (403)", ["operacion"]);
 
 const cfg = {
   port: Number(process.env.PORT || 8080),
@@ -52,6 +56,8 @@ const vista = (t, eventos) => ({
 });
 
 const app = express();
+app.use(metricas.medirHttp);   // latencia y conteo de cada petición
+metricas.exponer(app);        // GET /metrics para Prometheus
 app.use(express.json({ limit: "20kb" }));
 
 app.use((req, res, next) => {
@@ -180,6 +186,7 @@ app.post("/api/transferencias", async (req, res) => {
   //  el clásico fallo "IDOR / Broken Object Level Authorization", el nº 1 del OWASP API Top 10.)
   if (!tieneRol(req, "ejecutivo") && co.clienteId !== req.usuario.numeroCliente) {
     log("warn", "intento de transferir desde cuenta ajena", { requestId: req.id, usuario: req.usuario.nombre, origen });
+    accesoIndebido.inc({ operacion: "transferir_desde_cuenta_ajena" });
     throw new ErrorNegocio(403, "La cuenta de origen no te pertenece");
   }
   if (co.estado !== "ACTIVA") throw new ErrorNegocio(422, `La cuenta de origen está ${co.estado}`);
@@ -280,6 +287,23 @@ async function recuperar() {
   }
 }
 const timerRecuperador = setInterval(recuperar, cfg.intervaloRecuperacionMs);
+
+// ---------- Métricas que se calculan al momento del scrape ----------
+// Ojo: las 2 réplicas consultan la MISMA base y reportan el mismo valor;
+// en PromQL se usa max(...) y no sum(...) para no contarlo doble.
+metricas.crearGauge("nubebank_outbox_eventos_pendientes",
+  "Eventos en la outbox que aún no se publican en Kafka", async function () {
+    try { if (bdLista) this.set(await publicador.pendientes()); } catch { /* sin BD: no se actualiza */ }
+  });
+metricas.crearGauge("nubebank_sagas_atascadas",
+  "Transferencias en un estado intermedio hace más de 60 segundos", async function () {
+    try {
+      if (!bdLista) return;
+      const r = await pool.query(`SELECT count(*)::int AS n FROM transferencias
+        WHERE estado IN ('PENDIENTE','DEBITADA','COMPENSANDO') AND actualizada < now() - interval '60 seconds'`);
+      this.set(r.rows[0].n);
+    } catch { /* sin BD */ }
+  });
 
 // ---------- PUBLICADOR DE EVENTOS (outbox -> Kafka) ----------
 publicador.conectar(log);

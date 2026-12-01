@@ -22,6 +22,13 @@ const os = require("os");
 const cuentas = require("./cuentas-api");
 
 const TERMINALES = ["COMPLETADA", "RECHAZADA", "REVERSADA"];
+
+// Métricas de negocio
+const metricas = require("./metricas");
+const finalizadas = metricas.crearContador("nubebank_transferencias_finalizadas_total",
+  "Transferencias que llegaron a un estado final", ["estado", "moneda"]);
+const montoTransferido = metricas.crearContador("nubebank_transferencias_monto_total",
+  "Suma de montos de transferencias COMPLETADAS (en la unidad de cada moneda)", ["moneda"]);
 // Solo para experimentos: pausa entre el débito y el crédito (ventana para "romper" cosas).
 const PAUSA_CAOS_MS = Number(process.env.CAOS_PAUSA_MS || 0);
 const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -43,7 +50,14 @@ async function transicion(db, t, de, a, detalle, motivo = null) {
      )
      SELECT * FROM upd`,
     [t.id, de, a, motivo, detalle, os.hostname()]);
-  if (r.rowCount) return r.rows[0];
+  if (r.rowCount) {
+    const nueva = r.rows[0];
+    if (TERMINALES.includes(a)) {
+      finalizadas.inc({ estado: a, moneda: nueva.moneda });
+      if (a === "COMPLETADA") montoTransferido.inc({ moneda: nueva.moneda }, Number(nueva.monto));
+    }
+    return nueva;
+  }
   return (await db.query("SELECT * FROM transferencias WHERE id = $1", [t.id])).rows[0];
 }
 

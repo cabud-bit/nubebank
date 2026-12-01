@@ -94,6 +94,13 @@ data:
       proxy_connect_timeout 2s;
       proxy_read_timeout 20s;
 
+      # Las métricas son para Prometheus (dentro del clúster), nunca para Internet:
+      # revelan volumen de negocio, rutas internas y versiones.
+      location ~ (^|/)metrics/?$ {
+        default_type application/json;
+        return 404 '{"error":"Ruta no encontrada"}';
+      }
+
       location = /gateway/salud {
         access_log off;
         default_type application/json;
@@ -181,7 +188,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "5"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "6"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       securityContext:
         runAsNonRoot: true
