@@ -22,7 +22,7 @@ nubebank/
 | 5. Eventos       | ✅ | Kafka, Notificaciones, Auditoría |
 | 6. Operación     | ✅ | Métricas, alertas, autoescalado |
 | 7. DevOps        | ✅ | Pipelines y GitOps |
-| 8. Resiliencia   | ⏳ | Caos controlado, idempotencia |
+| 8. Resiliencia   | ✅ | Caos controlado, idempotencia |
 
 ## Paso 1: el proyecto
 
@@ -246,3 +246,39 @@ Desde entonces **los cambios se hacen con commits**, no con `oc apply`:
 
 Pipeline a mano: `oc create -f plataforma/cicd/ejecucion-manual.yaml`.
 Consola: *Pipelines → PipelineRuns* (proyecto nubebank-dev) y Argo CD desde el menú de aplicaciones (ícono de cuadrícula) → *Cluster Argo CD*.
+
+
+## Paso 9: Resiliencia y caos (resultados medidos)
+
+Mejoras: `preStop: sleep 5` en todos los Deployments, PodDisruptionBudgets (`plataforma/06-resiliencia.yaml`)
+y un reintento seguro (idempotente) de Transferencias hacia Cuentas ante fallos de conexión.
+
+| Experimento (con carga) | Resultado |
+|---|---|
+| Rolling restart de cuentas + transferencias, ANTES de las mejoras | 10 errores 503 de 127.391 (0,008 %) |
+| Rolling restart, DESPUÉS de las mejoras | **0 errores** de 105.347 |
+| 8 pods asesinados de golpe en 1 minuto | 26 errores de 124.227 (0,021 %), recuperación automática |
+| PostgreSQL de Cuentas muerto de golpe durante 3.825 transferencias | 15 s sin BD; **suma de dinero idéntica**; sagas interrumpidas completadas por el recuperador |
+| Keycloak muerto | APIs siguen respondiendo con tokens existentes; login de vuelta en 16 s |
+| Kafka caído (fase 5) | Transferencias siguen; eventos esperan en la outbox; 0 perdidos |
+
+### RTO / RPO
+
+| Falla | RTO (tiempo para volver a operar) | RPO (datos perdidos) |
+|---|---|---|
+| Un pod de aplicación | ≈ 0 (otras réplicas atienden) | 0 |
+| PostgreSQL de Cuentas (proceso) | 15 s | 0 (transacciones confirmadas en disco) |
+| Keycloak | 16 s solo para logins nuevos | 0 |
+| Kafka | ~1 min | 0 (outbox) |
+| Corte de luz del clúster completo | ~10 min (3 cortes reales) | 0 |
+| **Pérdida del disco de una base de datos** | minutos (restaurar backup) | **hasta 24 h** (backup diario) ⚠️ |
+
+### Camino a producción (lo que este laboratorio simplifica)
+
+- **Un solo nodo** (CRC): todo cae con él. Producción: 3+ nodos en 3 zonas, `topologySpreadConstraints`.
+- **RPO de 24 h** en bases de datos: PostgreSQL con Operator (CloudNativePG / Crunchy), réplicas síncronas y
+  archivado continuo de WAL (point-in-time recovery) → RPO de segundos.
+- **Backups fuera del clúster** (almacenamiento de objetos, otra región) y cifrados.
+- **Secretos** en Vault / External Secrets; **mTLS** entre servicios (Service Mesh); **egress** controlado.
+- **Segundo sitio** (DR) con réplica de Kafka (MirrorMaker 2) y de las bases de datos.
+- Entornos dev → qa → prod con aprobación humana; imágenes firmadas y escaneadas.
