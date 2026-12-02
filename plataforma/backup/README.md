@@ -87,11 +87,27 @@ oc policy add-role-to-group system:image-puller system:serviceaccounts:nubebank-
 | Objeto en el S3 | Object Lock |
 |---|---|
 | Exportación de Kasten (repositorio Kopia: manifiestos + metadatos) | ✅ `COMPLIANCE` ~21 días (periodo + margen de mantenimiento de Kasten) |
-| Volcados SQL del blueprint (`.../postgresql/...sql.gz`) | ❌ sin retención: `kando` los sube como objetos normales |
+| Volcados SQL del blueprint (`.../postgresql/...sql.gz`) | ✅ `COMPLIANCE` 21 días, puesto por el propio blueprint |
 
-**Pendiente**: proteger los volcados (p. ej. regla de retención por defecto en el
-bucket, o volcado a un PVC que Kasten exporte por su repositorio Kopia). Mientras
-tanto, un atacante con las credenciales del almacén podría borrar los volcados.
+`kando` sube los volcados SIN retención, así que el blueprint, justo después de
+subirlos, les pone Object Lock (`PUT ?retention`) y lo **verifica** (`GET ?retention`).
+Si no lo consigue, **el backup falla** (fallo cerrado): un backup "OK" sin proteger
+daría falsa tranquilidad.
+
+Decisiones y tropiezos (2026-12-02):
+- Se descartó una regla de retención por defecto en el bucket: bloquearía también
+  los ficheros internos que Kasten reescribe en su mantenimiento.
+- La firma S3 (AWS SigV4) se hace en **Python con la librería estándar**. El `curl` de
+  RHEL 9 (7.76) no añade `x-amz-content-sha256` y firma mal las peticiones `?retention`.
+- Kasten entrega las credenciales como referencia al Secret (no `KeyPair`) y el JSON
+  de `toJson .Profile` usa claves en minúscula: el script normaliza ambas cosas.
+
+**Prueba**: borrar una versión de un volcado con las credenciales COMPLETAS del almacén →
+`AccessDenied: object protected by object lock`; el volcado sigue ahí.
+
+Quedan en el bucket volcados SIN bloqueo de los intentos fallidos de ese día
+(sus backups se cancelaron; ninguna copia de Kasten los referencia). Son basura de
+pruebas, no copias válidas.
 
 > Ojo: en modo COMPLIANCE ni el admin del almacén puede borrar esas copias antes
 > de la fecha. Es lo que se busca contra ransomware, pero ocupa disco hasta entonces.
