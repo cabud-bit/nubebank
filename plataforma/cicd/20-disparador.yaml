@@ -64,10 +64,33 @@ data:
     // La CA del clúster se confía vía NODE_EXTRA_CA_CERTS (variable del contenedor:
     // Node la lee al ARRANCAR, no sirve definirla aquí dentro).
 
+    // Reintentos ante fallos de red TRANSITORIOS (DNS que no responde, timeout,
+    // conexión cortada) y errores 5xx de GitHub: un corte de pocos segundos no debe
+    // dejar un Job en rojo. Los 4xx (404, 403 por límite de API...) NO se reintentan:
+    // reintentar no los arregla y gastaría el cupo de 60 llamadas/hora.
+    // Peor caso: 3 intentos x 15 s + 2 esperas x 5 s = 55 s < activeDeadlineSeconds (90).
+    const INTENTOS = 3, ESPERA_MS = 5000, TIMEOUT_MS = 15000;
+    const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms));
     const gh = async (ruta) => {
-      const r = await fetch(`https://api.github.com/repos/${REPO}${ruta}`, { headers: { "User-Agent": "nubebank-ci", Accept: "application/vnd.github+json" } });
-      if (!r.ok) throw new Error(`GitHub ${r.status} en ${ruta}`);
-      return r.json();
+      for (let intento = 1; ; intento++) {
+        let error;
+        try {
+          const r = await fetch(`https://api.github.com/repos/${REPO}${ruta}`, {
+            headers: { "User-Agent": "nubebank-ci", Accept: "application/vnd.github+json" },
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          });
+          if (r.ok) return r.json();
+          error = new Error(`GitHub ${r.status} en ${ruta}`);
+          if (r.status < 500) throw error;             // 4xx: definitivo, sin reintento
+        } catch (e) {
+          if (e === error) throw e;                     // el 4xx de arriba
+          error = e;                                    // red / DNS / timeout
+        }
+        if (intento >= INTENTOS) throw error;
+        const causa = error.cause ? ` (${error.cause.code || error.cause.message})` : "";
+        console.warn(`Aviso: intento ${intento}/${INTENTOS} falló: ${error.message}${causa}. Reintento en ${ESPERA_MS / 1000} s.`);
+        await dormir(ESPERA_MS);
+      }
     };
     const k8s = async (metodo, ruta, cuerpo, tipo = "application/json") => {
       const r = await fetch(K8S + ruta, { method: metodo, headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": tipo }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
