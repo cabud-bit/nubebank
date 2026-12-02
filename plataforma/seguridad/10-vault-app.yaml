@@ -1,0 +1,85 @@
+# =====================================================================
+#  Fase 10 - Zero Trust: HashiCorp Vault (bóveda de secretos del banco)
+# =====================================================================
+# Vault guarda las contraseñas CIFRADAS. Arranca "sellado" (sealed): sin las
+# llaves de apertura (unseal keys) no puede descifrar nada, ni siquiera
+# quien robe su disco. Las llaves se reparten con Shamir: 5 trozos, hacen
+# falta 3 para abrir -> ninguna persona sola puede abrir la bóveda.
+#
+# Instalado por Argo CD desde el chart Helm oficial (versión FIJADA).
+# Licencia: Vault es BSL 1.1 (uso interno gratuito; no es open source).
+# Alternativa 100% open source y compatible: OpenBao (fork de la Linux Foundation).
+#
+# Decisiones de lab:
+#   - standalone (1 réplica, almacenamiento en disco). Banco: 3-5 réplicas Raft
+#     en HA + auto-unseal con HSM/KMS (aquí cada reinicio exige abrirla a mano:
+#     herramientas/vault-abrir.ps1).
+#   - SIN Route: solo se administra por port-forward (como el admin de Keycloak).
+#   - TLS interno desactivado (lab). Banco: TLS en el listener.
+#   - Sin inyector de sidecars: los secretos llegan por External Secrets.
+#   - Audit log en disco propio: Vault registra QUIÉN leyó QUÉ secreto y CUÁNDO.
+#
+# Aplicar a mano (como las otras Applications):
+#   oc apply -f plataforma/seguridad/10-vault-app.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vault
+  namespace: openshift-gitops
+  labels:
+    app.kubernetes.io/part-of: nubebank
+spec:
+  project: default
+  source:
+    repoURL: https://helm.releases.hashicorp.com
+    chart: vault
+    targetRevision: 0.34.1            # Vault 2.0.4
+    helm:
+      releaseName: vault
+      valuesObject:
+        global:
+          openshift: true
+        injector:
+          enabled: false
+        ui:
+          enabled: true               # solo vía port-forward (no hay Route)
+        server:
+          # Imagen CERTIFICADA por Red Hat (base UBI), del registro de partners de
+          # Red Hat. Registro siempre completo: el nombre corto "hashicorp/vault" se
+          # resuelve contra este registro, donde la etiqueta es "2.0.4-ubi" (no "2.0.4").
+          # (Docker Hub cortaba la descarga a mitad en CRC: unexpected EOF.)
+          image:
+            repository: registry.connect.redhat.com/hashicorp/vault
+            tag: "2.0.4-ubi"
+          route:
+            enabled: false
+          standalone:
+            enabled: true
+          dataStorage:
+            enabled: true
+            size: 2Gi
+          auditStorage:
+            enabled: true             # disco aparte para el registro de auditoría
+            size: 1Gi
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nubebank-vault
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        argocd.argoproj.io/managed-by: openshift-gitops
+        app.kubernetes.io/part-of: nubebank
+    retry:
+      limit: 5
+      backoff:
+        duration: 20s
+        factor: 2
+        maxDuration: 5m

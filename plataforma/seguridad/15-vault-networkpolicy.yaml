@@ -1,0 +1,30 @@
+# =====================================================================
+#  Fase 10 - Aislamiento de red de Vault
+# =====================================================================
+# Nadie habla con Vault salvo External Secrets (y solo al puerto 8200).
+# La administración se hace por "oc port-forward", que entra por el kubelet
+# y no por la red de pods, así que no necesita regla.
+#
+# Ojo: el lado de ESO también está cerrado (deny-all del operator) y se
+# abrió solo hacia aquí en 00-operator-external-secrets.yaml. Las DOS puntas
+# deben permitir el tráfico: Zero Trust = nada se permite por defecto.
+#
+# Aplicar a mano:  oc apply -f plataforma/seguridad/15-vault-networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solo-external-secrets
+  namespace: nubebank-vault
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: external-secrets
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: external-secrets
+      ports:
+        - port: 8200
