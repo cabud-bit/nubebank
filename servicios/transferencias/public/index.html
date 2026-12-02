@@ -3,224 +3,1087 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>NubeBank · Banca en línea</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b3d91'/%3E%3Cpath d='M10 21h12.5a4.5 4.5 0 0 0 .6-8.96A6 6 0 0 0 11.6 13 4 4 0 0 0 10 21z' fill='%2313b5a6'/%3E%3C/svg%3E" />
   <style>
+    /* ================= Tokens de diseño ================= */
     :root {
-      --bg: #f4f6fb; --panel: #fff; --text: #18213a; --muted: #6b7591; --line: #e2e6f0;
-      --brand: #1f4fd8; --brand-2: #0fb5a8; --danger: #d63b3b; --ok: #12a26b; --warn: #c98a00;
+      --bg: #f2f5fa; --surface: #ffffff; --surface-2: #f6f8fc; --text: #0f1b33; --muted: #5f6d88; --line: #e3e8f1;
+      --brand: #0b3d91; --brand-soft: #e7eefb; --teal: #13b5a6; --gold: #e0a400;
+      --ok: #0f9d6b; --ok-soft: #e1f6ee; --danger: #d24343; --danger-soft: #fde8e8; --warn: #b97800; --warn-soft: #fff3d9;
+      --info-soft: #e7eefb; --shadow: 0 1px 2px rgba(15,27,51,.05), 0 8px 24px rgba(15,27,51,.06);
+      --side: #0a1631; --side-text: #c9d3e8; --side-active: #13b5a6;
+      --radius: 16px;
+    }
+    :root[data-theme="dark"] {
+      --bg: #070d1c; --surface: #0f1830; --surface-2: #142039; --text: #e6ecf7; --muted: #8f9cb6; --line: #1f2c47;
+      --brand: #5b8cff; --brand-soft: #16264a; --ok-soft: #0f2f27; --danger-soft: #3a1820; --warn-soft: #33270b; --info-soft: #16264a;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25); --side: #050b18;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
-    header {
-      background: linear-gradient(120deg, var(--brand), var(--brand-2)); color: #fff;
-      padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    }
-    header h1 { font-size: 1.3rem; } header h1 span { opacity: .8; font-weight: 400; }
-    nav a { color: #fff; opacity: .85; margin-left: 14px; font-size: .9rem; }
-    .tag { background: rgba(255,255,255,.18); padding: 4px 10px; border-radius: 999px; font-size: .8rem; }
-    main { max-width: 1150px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 20px; grid-template-columns: 360px 1fr; }
-    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
-    .stack { display: grid; gap: 20px; align-content: start; }
-    h2 { font-size: 1.05rem; margin-bottom: 12px; }
-    label { display: block; font-size: .8rem; color: var(--muted); margin: 10px 0 4px; }
-    input, select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
-    button { padding: 10px 18px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font: inherit; cursor: pointer; margin-top: 14px; }
-    button:hover { filter: brightness(1.1); } button:disabled { opacity: .5; cursor: default; }
-    .msg { margin-top: 10px; font-size: .9rem; min-height: 1.2em; }
-    .msg.err { color: var(--danger); } .msg.ok { color: var(--ok); } .msg.warn { color: var(--warn); }
-    .table-wrap { overflow-x: auto; }
+    html, body { height: 100%; }
+    body { font-family: "Segoe UI Variable", "Segoe UI", Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text);
+      font-size: 15px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+    button, input, select { font: inherit; color: inherit; }
+    svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .num { font-variant-numeric: tabular-nums; }
+    .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: .85em; }
+    .muted { color: var(--muted); }
+    .small { font-size: .82rem; }
+
+    /* ================= Estructura ================= */
+    .app { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
+    .side { background: var(--side); color: var(--side-text); position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 22px 14px; }
+    .logo { display: flex; align-items: center; gap: 10px; padding: 0 10px 26px; color: #fff; font-weight: 700; font-size: 1.2rem; letter-spacing: -.01em; }
+    .logo small { display: block; font-weight: 500; font-size: .68rem; letter-spacing: .14em; color: var(--side-active); text-transform: uppercase; }
+    .nav { display: grid; gap: 4px; }
+    .nav a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 10px; color: var(--side-text); text-decoration: none; font-size: .94rem; transition: background .15s; }
+    .nav a:hover { background: rgba(255,255,255,.06); color: #fff; }
+    .nav a.on { background: rgba(19,181,166,.14); color: #fff; box-shadow: inset 3px 0 0 var(--side-active); }
+    .nav .sep { margin: 18px 12px 6px; font-size: .68rem; letter-spacing: .14em; text-transform: uppercase; color: #6f7d9b; }
+    .side-foot { margin-top: auto; padding: 14px 12px; border-radius: 12px; background: rgba(255,255,255,.04); font-size: .78rem; display: grid; gap: 6px; }
+    .side-foot .row { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(15,157,107,.2); flex: none; }
+    .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px rgba(210,67,67,.2); }
+    .dot.mid { background: var(--gold); box-shadow: 0 0 0 3px rgba(224,164,0,.2); }
+
+    .main { min-width: 0; display: flex; flex-direction: column; }
+    .top { display: flex; align-items: center; gap: 14px; padding: 18px 32px; position: sticky; top: 0; z-index: 5;
+      background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid transparent; }
+    .top h1 { font-size: 1.35rem; letter-spacing: -.01em; }
+    .top .sub { color: var(--muted); font-size: .85rem; }
+    .top .acciones { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .icon-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; cursor: pointer; position: relative; color: var(--text); }
+    .icon-btn:hover { border-color: var(--brand); }
+    .badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: var(--danger); color: #fff; font-size: .68rem; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+    .user { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
+    .avatar { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: .85rem; color: #fff; background: linear-gradient(135deg, var(--brand), var(--teal)); }
+    .user .n { font-size: .86rem; font-weight: 600; line-height: 1.15; } .user .r { font-size: .72rem; color: var(--muted); }
+    .user button { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 6px; border-radius: 8px; display: grid; }
+    .user button:hover { color: var(--danger); background: var(--danger-soft); }
+    .content { padding: 8px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 1320px; width: 100%; }
+    .content > *, .grid-2 > *, .grid-3 > *, .hero > * { min-width: 0; }
+    footer.legal { padding: 18px 32px 28px; color: var(--muted); font-size: .76rem; display: flex; gap: 18px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: auto; }
+
+    /* ================= Componentes ================= */
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); min-width: 0; }
+    .card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .card-h h2 { font-size: 1rem; letter-spacing: -.005em; }
+    .grid-2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 22px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 18px; border-radius: 12px; border: 1px solid transparent; background: var(--brand); color: #fff; font-weight: 600; cursor: pointer; transition: filter .15s, transform .05s; text-decoration: none; }
+    .btn:hover { filter: brightness(1.08); } .btn:active { transform: translateY(1px); } .btn:disabled { opacity: .5; cursor: default; filter: none; }
+    .btn.ghost { background: var(--surface); color: var(--text); border-color: var(--line); }
+    .btn.ghost:hover { border-color: var(--brand); }
+    .btn.teal { background: var(--teal); }
+    .btn.sm { padding: 7px 12px; font-size: .84rem; border-radius: 10px; }
+    .link { color: var(--brand); background: none; border: 0; cursor: pointer; font-weight: 600; font-size: .86rem; text-decoration: none; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: .82rem; cursor: pointer; }
+    .chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
+    .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .COMPLETADA, .ACTIVA, .UP { background: var(--ok-soft); color: var(--ok); }
+    .RECHAZADA, .BLOQUEADA, .CERRADA, .DOWN { background: var(--danger-soft); color: var(--danger); }
+    .REVERSADA, .COMPENSANDO, .WARN { background: var(--warn-soft); color: var(--warn); }
+    .PENDIENTE, .DEBITADA { background: var(--info-soft); color: var(--brand); }
+    label.f { display: block; font-size: .8rem; font-weight: 600; color: var(--muted); margin: 16px 0 6px; }
+    .input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); outline: none; transition: border-color .15s, box-shadow .15s; }
+    .input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); background: var(--surface); }
+    .input.bad { border-color: var(--danger); }
+    .hint { font-size: .78rem; color: var(--muted); margin-top: 6px; min-height: 1.1em; }
+    .hint.err { color: var(--danger); }
+    .skel { background: linear-gradient(90deg, var(--surface-2), var(--line), var(--surface-2)); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; }
+    @keyframes sk { to { background-position: -200% 0; } }
+    .empty { text-align: center; color: var(--muted); padding: 28px 10px; font-size: .9rem; }
+    .empty svg.i { width: 34px; height: 34px; opacity: .5; margin-bottom: 6px; }
+
+    /* ================= Inicio ================= */
+    .hero { display: grid; grid-template-columns: 1fr auto; gap: 22px; align-items: stretch; }
+    .patrimonio { position: relative; overflow: hidden; color: #fff; border: 0;
+      background: radial-gradient(120% 140% at 100% 0%, #1a5fd1 0%, #0b3d91 45%, #081f4f 100%); }
+    .patrimonio::after { content: ""; position: absolute; right: -60px; bottom: -90px; width: 280px; height: 280px; border-radius: 50%; background: radial-gradient(circle, rgba(19,181,166,.45), transparent 65%); }
+    .patrimonio .lbl { font-size: .82rem; opacity: .8; display: flex; align-items: center; gap: 8px; }
+    .patrimonio .monto { font-size: 2.3rem; font-weight: 700; letter-spacing: -.02em; margin: 6px 0 2px; }
+    .patrimonio .otros { display: flex; gap: 28px; margin-top: 14px; font-size: .85rem; position: relative; z-index: 1; flex-wrap: wrap; }
+    .patrimonio .otros b { display: block; font-size: 1.05rem; }
+    .patrimonio .ojo { background: rgba(255,255,255,.14); border: 0; color: #fff; border-radius: 8px; padding: 4px; cursor: pointer; display: grid; }
+    .rapidas { display: grid; grid-template-columns: repeat(2, 120px); gap: 12px; }
+    .rapida { display: grid; justify-items: center; align-content: center; gap: 8px; padding: 14px 8px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); cursor: pointer; font-size: .82rem; font-weight: 600; text-align: center; box-shadow: var(--shadow); color: var(--text); text-decoration: none; }
+    .rapida:hover { border-color: var(--teal); }
+    .rapida .ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+    .rapida.off { opacity: .55; cursor: not-allowed; }
+
+    .tarjetas { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); gap: 16px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
+    .tarjeta { scroll-snap-align: start; position: relative; overflow: hidden; border-radius: 18px; padding: 18px 20px; color: #fff; min-height: 168px; cursor: pointer; border: 2px solid transparent;
+      display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 10px 24px rgba(8,25,64,.22); transition: transform .15s; }
+    .tarjeta:hover { transform: translateY(-2px); }
+    .tarjeta.sel { border-color: var(--gold); }
+    .tarjeta::before { content: ""; position: absolute; inset: 0; background: radial-gradient(90% 90% at 100% 0%, rgba(255,255,255,.22), transparent 60%); pointer-events: none; }
+    .tarjeta.CORRIENTE { background: linear-gradient(135deg, #0b3d91, #1f6fe0); }
+    .tarjeta.VISTA { background: linear-gradient(135deg, #0b7f79, #18b9a8); }
+    .tarjeta.AHORRO { background: linear-gradient(135deg, #3b2a8f, #7a5cf0); }
+    .tarjeta.USD { background: linear-gradient(135deg, #3d2b06, #b38412); }
+    .tarjeta.BLOQUEADA { filter: grayscale(.8); }
+    .tarjeta .t1 { display: flex; justify-content: space-between; align-items: flex-start; font-size: .8rem; opacity: .92; }
+    .tarjeta .tipo { font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .74rem; }
+    .chipcard { width: 38px; height: 28px; border-radius: 6px; background: linear-gradient(135deg, #f7dc8a, #c89b2c); position: relative; }
+    .chipcard::after { content: ""; position: absolute; inset: 6px 8px; border: 1px solid rgba(0,0,0,.25); border-radius: 3px; }
+    .tarjeta .saldo { font-size: 1.6rem; font-weight: 700; letter-spacing: -.01em; }
+    .tarjeta .t3 { display: flex; justify-content: space-between; align-items: flex-end; font-size: .8rem; opacity: .9; }
+    .tarjeta .numero { font-family: "Cascadia Mono", Consolas, monospace; letter-spacing: .12em; }
+
+    .grafico { position: relative; }
+    .grafico svg { width: 100%; height: 230px; display: block; }
+    .grafico .tip { position: absolute; pointer-events: none; background: var(--text); color: var(--bg); padding: 6px 10px; border-radius: 8px; font-size: .78rem; white-space: nowrap; transform: translate(-50%, -120%); opacity: 0; transition: opacity .1s; }
+    .barras { display: grid; gap: 14px; }
+    .barra .cab { display: flex; justify-content: space-between; font-size: .85rem; margin-bottom: 6px; }
+    .barra .pista { height: 10px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+    .barra .lleno { height: 100%; border-radius: 6px; transition: width .6s ease; }
+    .resumen-mes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+    .kpi { padding: 14px; border-radius: 12px; background: var(--surface-2); }
+    .kpi .v { font-size: 1.2rem; font-weight: 700; margin-top: 2px; }
+    .kpi .l { font-size: .76rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+
+    .movs { display: grid; }
+    .mov { display: grid; grid-template-columns: 42px 1fr auto; gap: 12px; align-items: center; padding: 11px 4px; border-bottom: 1px solid var(--line); }
+    .mov:last-child { border-bottom: 0; }
+    .mov .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; }
+    .mov .ic.in { background: var(--ok-soft); color: var(--ok); } .mov .ic.out { background: var(--danger-soft); color: var(--danger); }
+    .mov .d { font-weight: 600; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mov .m { text-align: right; font-weight: 700; }
+    .mov .m.in { color: var(--ok); }
+    .mov .s { font-size: .74rem; color: var(--muted); text-align: right; }
+
+    /* ================= Tablas y drawer ================= */
+    .tabla-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: .88rem; }
-    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    th { color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .03em; }
-    td.num { text-align: right; font-variant-numeric: tabular-nums; }
-    tbody tr { cursor: pointer; } tbody tr:hover { background: #f6f8fd; } tbody tr.sel { background: #eef3ff; }
-    .mono { font-family: Consolas, monospace; font-size: .82rem; }
-    .pill { padding: 2px 8px; border-radius: 999px; font-size: .72rem; font-weight: 700; }
-    .COMPLETADA { background: #dcf5ea; color: var(--ok); }
-    .RECHAZADA { background: #fde2e2; color: var(--danger); }
-    .REVERSADA { background: #fff1d6; color: var(--warn); }
-    .PENDIENTE, .DEBITADA, .COMPENSANDO { background: #e3ebff; color: var(--brand); }
-    ol.timeline { list-style: none; border-left: 2px solid var(--line); margin-left: 6px; padding-left: 16px; }
-    ol.timeline li { position: relative; padding: 6px 0; }
-    ol.timeline li::before { content: ""; position: absolute; left: -22px; top: 11px; width: 10px; height: 10px; border-radius: 50%; background: var(--brand); }
-    ol.timeline .det { font-size: .88rem; } ol.timeline .meta { color: var(--muted); font-size: .76rem; }
-    .muted { color: var(--muted); font-size: .85rem; }
-    .empty { color: var(--muted); text-align: center; padding: 18px; cursor: default; }
-    footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 16px 24px; }
+    th { text-align: left; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    td { padding: 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    td.r, th.r { text-align: right; }
+    tbody tr.click { cursor: pointer; } tbody tr.click:hover { background: var(--surface-2); }
+    .filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .filtros .input { width: 240px; padding: 8px 12px; }
+    .velo { position: fixed; inset: 0; background: rgba(5,12,28,.45); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+    .velo.on { opacity: 1; pointer-events: auto; }
+    .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(460px, 100vw); background: var(--surface); z-index: 21; box-shadow: -20px 0 40px rgba(0,0,0,.18);
+      transform: translateX(105%); transition: transform .25s ease; display: flex; flex-direction: column; }
+    .drawer.on { transform: none; }
+    .drawer .dh { display: flex; align-items: center; justify-content: space-between; padding: 20px 22px; border-bottom: 1px solid var(--line); }
+    .drawer .db { padding: 22px; overflow-y: auto; display: grid; gap: 18px; align-content: start; }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: .88rem; }
+    .kv dt { color: var(--muted); } .kv dd { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+
+    /* ================= Línea de tiempo (saga) ================= */
+    .tl { list-style: none; position: relative; display: grid; gap: 4px; }
+    .tl li { display: grid; grid-template-columns: 30px 1fr; gap: 10px; position: relative; padding-bottom: 14px; }
+    .tl li:not(:last-child)::after { content: ""; position: absolute; left: 14px; top: 28px; bottom: 0; width: 2px; background: var(--line); }
+    .tl .b { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--info-soft); color: var(--brand); z-index: 1; }
+    .tl .b svg.i { width: 16px; height: 16px; }
+    .tl .b.ok { background: var(--ok-soft); color: var(--ok); } .tl .b.bad { background: var(--danger-soft); color: var(--danger); } .tl .b.warn { background: var(--warn-soft); color: var(--warn); }
+    .tl .b.wait { background: var(--surface-2); color: var(--muted); }
+    .tl .b.run { animation: pulso 1.2s infinite; }
+    @keyframes pulso { 50% { box-shadow: 0 0 0 6px var(--brand-soft); } }
+    .tl .t { font-weight: 600; font-size: .9rem; } .tl .x { font-size: .78rem; color: var(--muted); }
+
+    /* ================= Transferir ================= */
+    .pasos { display: flex; gap: 8px; margin-bottom: 22px; }
+    .paso { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: .86rem; color: var(--muted); }
+    .paso .n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--line); font-weight: 700; font-size: .8rem; color: var(--muted); }
+    .paso.on { background: var(--brand-soft); color: var(--text); font-weight: 600; } .paso.on .n { background: var(--brand); color: #fff; }
+    .paso.ok .n { background: var(--ok); color: #fff; }
+    .origenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+    .origen { border: 1.5px solid var(--line); border-radius: 14px; padding: 14px; cursor: pointer; background: var(--surface); text-align: left; display: grid; gap: 2px; }
+    .origen:hover { border-color: var(--brand); }
+    .origen.sel { border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+    .origen .tt { font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .origen .ss { font-size: 1.1rem; font-weight: 700; }
+    .frecuentes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .monto-grande { font-size: 2.2rem; font-weight: 700; text-align: center; border: 0; background: transparent; width: 100%; outline: none; padding: 10px 0; letter-spacing: -.02em; }
+    .monto-box { border: 1.5px solid var(--line); border-radius: 16px; padding: 10px 16px 14px; background: var(--surface-2); text-align: center; }
+    .monto-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+    .sugeridos { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .resumen { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+    .resumen > div { display: flex; justify-content: space-between; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--line); font-size: .9rem; }
+    .resumen > div:last-child { border-bottom: 0; }
+    .resumen .tot { background: var(--surface-2); font-size: 1.05rem; font-weight: 700; }
+    .nav-pasos { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; }
+    .seguridad { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--ok-soft); color: var(--ok); font-size: .82rem; margin-top: 14px; }
+    .comprobante { text-align: center; }
+    .comprobante .sello { width: 72px; height: 72px; margin: 4px auto 12px; border-radius: 50%; display: grid; place-items: center; }
+    .comprobante .sello svg.i { width: 36px; height: 36px; stroke-width: 2.2; }
+    .comprobante .sello.ok { background: var(--ok-soft); color: var(--ok); } .comprobante .sello.bad { background: var(--danger-soft); color: var(--danger); }
+    .comprobante .sello.warn { background: var(--warn-soft); color: var(--warn); } .comprobante .sello.run { background: var(--info-soft); color: var(--brand); }
+    .comprobante h2 { font-size: 1.3rem; } .comprobante .grande { font-size: 2rem; font-weight: 700; margin: 6px 0 16px; }
+    .comprobante .resumen { text-align: left; }
+
+    /* ================= Operaciones ================= */
+    .svc { display: grid; gap: 10px; }
+    .svc .cab { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+    .svc .cab .ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); grid-row: span 2; }
+    .svc .cab .nom { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
+    .svc .cab b { font-size: .95rem; white-space: nowrap; }
+    .svc .cab .sub { font-size: .74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-h h2 { white-space: nowrap; } .card-h > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .svc .met { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .svc .met div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; font-size: .74rem; color: var(--muted); }
+    .svc .met b { display: block; color: var(--text); font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .spark { width: 100%; height: 38px; display: block; }
+    .arq { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .8rem; }
+    .arq span.n { padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 600; }
+    .arq svg.i { width: 16px; height: 16px; color: var(--muted); }
+    .feed { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+    .feed .it { display: grid; grid-template-columns: 30px 1fr; gap: 10px; font-size: .84rem; padding: 8px; border-radius: 10px; background: var(--surface-2); }
+    .feed .it .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+    .feed .it .ic svg.i { width: 16px; height: 16px; }
+
+    /* ================= Toasts y popovers ================= */
+    .toasts { position: fixed; bottom: 22px; right: 22px; display: grid; gap: 10px; z-index: 40; }
+    .toast { background: var(--text); color: var(--bg); padding: 12px 16px; border-radius: 12px; font-size: .88rem; box-shadow: var(--shadow); display: flex; gap: 10px; align-items: center; animation: entra .25s ease; max-width: 360px; }
+    @keyframes entra { from { transform: translateY(10px); opacity: 0; } }
+    .pop { position: absolute; top: 52px; right: 0; width: 340px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 8px; display: none; z-index: 10; }
+    .pop.on { display: block; }
+    .pop .it { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 10px; border-radius: 10px; font-size: .84rem; cursor: pointer; }
+    .pop .it:hover { background: var(--surface-2); }
+    .rel { position: relative; }
+
+    /* ================= Responsive ================= */
+    @media (max-width: 1100px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } .grid-4 { grid-template-columns: 1fr 1fr; } .hero { grid-template-columns: 1fr; } .rapidas { grid-template-columns: repeat(4, 1fr); } }
+    @media (max-width: 860px) {
+      .app { grid-template-columns: 1fr; }
+      .side { position: fixed; bottom: 0; top: auto; left: 0; right: 0; height: auto; z-index: 15; padding: 6px; flex-direction: row; }
+      .logo, .side-foot, .nav .sep { display: none; }
+      .nav { grid-auto-flow: column; width: 100%; } .nav a { flex-direction: column; gap: 2px; font-size: .68rem; padding: 6px; justify-content: center; }
+      .nav a.on { box-shadow: none; }
+      .top, .content { padding-left: 16px; padding-right: 16px; } .content { padding-bottom: 90px; }
+      .top .sub, .user .n, .user .r { display: none; }
+      .grid-4 { grid-template-columns: 1fr; } .rapidas { grid-template-columns: repeat(2, 1fr); }
+      .pasos .paso span.txt { display: none; }
+      footer.legal { padding-bottom: 90px; }
+    }
+    /* Impresión del comprobante */
+    @media print {
+      body { background: #fff; } .side, .top, footer.legal, .nav-pasos, .no-print, .toasts { display: none !important; }
+      .app { display: block; } .card { box-shadow: none; border: 0; } #vista > :not(.imprimible) { display: none; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>🏦 NubeBank <span>· Banca en línea</span></h1>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="tag" id="info">…</span><span class="tag" id="usuario">…</span><button id="salir" type="button" style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:999px;padding:4px 12px;margin:0;cursor:pointer;font-size:.8rem">Salir</button></div>
-  </header>
+  <!-- Sprite de íconos (trazos propios, sin dependencias externas) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-6h4v6"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 17l5-5-5-5M15 12H3"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M17 7 7 17M7 8v9h9"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="i-bill" viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v13M6 11l6 6 6-6M4 21h16"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+    <symbol id="i-stream" viewBox="0 0 24 24"><path d="M3 6h12M3 12h18M3 18h8"/><circle cx="18" cy="6" r="2"/><circle cx="14" cy="18" r="2"/></symbol>
+    <symbol id="i-gate" viewBox="0 0 24 24"><path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-7h6v7"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></symbol>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></symbol>
+  </svg>
 
-  <main>
-    <div class="stack">
-      <section class="card">
-        <h2>Nueva transferencia</h2>
-        <form id="form">
-          <label for="origen">Desde</label>
-          <select id="origen" required></select>
-          <label for="destino">Hacia (N° de cuenta)</label>
-          <input id="destino" list="cuentasLista" placeholder="NBXXXXXXXXXX" required />
-          <datalist id="cuentasLista"></datalist>
-          <label for="monto">Monto</label>
-          <input id="monto" inputmode="decimal" required />
-          <label for="descripcion">Mensaje (opcional)</label>
-          <input id="descripcion" maxlength="100" />
-          <button id="enviar" type="submit">Transferir</button>
-          <div class="msg" id="msg" role="status"></div>
-        </form>
-      </section>
-      <section class="card">
-        <h2>Detalle</h2>
-        <div id="detalle" class="muted">Selecciona una transferencia para ver cada paso de la saga.</div>
-      </section>
-    </div>
-
-    <section class="card">
-      <h2>Últimas transferencias</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Fecha</th><th>Origen</th><th>Destino</th><th class="num">Monto</th><th>Estado</th></tr></thead>
-          <tbody id="tabla"></tbody>
-        </table>
+  <div class="app">
+    <aside class="side">
+      <div class="logo">
+        <svg viewBox="0 0 32 32" width="36" height="36" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#13b5a6" opacity=".15"/><path d="M9 22h14a5 5 0 0 0 .7-9.95A6.7 6.7 0 0 0 10.8 13.3 4.4 4.4 0 0 0 9 22z" fill="#13b5a6"/><path d="M12 18.5h8" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <div>NubeBank<small>Banca en línea</small></div>
       </div>
-      <p class="muted" style="margin-top:10px">Se actualiza cada 3 segundos.</p>
-    </section>
-  </main>
-  <footer>Banco ficticio con fines de aprendizaje · datos inventados</footer>
+      <nav class="nav" id="nav"></nav>
+      <div class="side-foot">
+        <div class="row"><svg class="i" style="width:16px;height:16px"><use href="#i-lock"/></svg> Conexión cifrada (TLS)</div>
+        <div class="row"><span class="dot" id="dotSesion"></span><span id="sesion">Sesión segura</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="top">
+        <div>
+          <h1 id="titulo">Inicio</h1>
+          <div class="sub" id="subtitulo"></div>
+        </div>
+        <div class="acciones">
+          <div class="rel">
+            <button class="icon-btn" id="campana" title="Actividad reciente" aria-label="Actividad reciente"><svg class="i"><use href="#i-bell"/></svg><span class="badge" id="badge" hidden>0</span></button>
+            <div class="pop" id="pop"></div>
+          </div>
+          <button class="icon-btn" id="tema" title="Cambiar tema" aria-label="Cambiar tema"><svg class="i"><use href="#i-moon"/></svg></button>
+          <div class="user">
+            <div class="avatar" id="avatar">··</div>
+            <div><div class="n" id="nombre">…</div><div class="r" id="rol"></div></div>
+            <button id="salir" title="Cerrar sesión" aria-label="Cerrar sesión"><svg class="i"><use href="#i-out"/></svg></button>
+          </div>
+        </div>
+      </header>
+
+      <main class="content" id="vista"></main>
+
+      <footer class="legal">
+        <span>© NubeBank — banco ficticio con fines de aprendizaje. Todos los datos son inventados.</span>
+        <span id="pieInfo"></span>
+      </footer>
+    </div>
+  </div>
+
+  <div class="velo" id="velo"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="dh"><h2 style="font-size:1.05rem" id="drawerTitulo">Detalle</h2><button class="icon-btn" id="cerrarDrawer" aria-label="Cerrar"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="db" id="drawerCuerpo"></div>
+  </aside>
+  <div class="toasts" id="toasts" role="status"></div>
 
   <script type="module">
-    // ---------- Login con Keycloak (OIDC Authorization Code + PKCE) ----------
+    // =====================================================================
+    //  Login con Keycloak (OIDC Authorization Code + PKCE)
+    // =====================================================================
     // La contraseña se escribe SOLO en la página de Keycloak, nunca aquí. Esta
     // página recibe un token de acceso de corta duración (5 min) y lo envía en
     // cada llamada a la API ("Authorization: Bearer ..."); keycloak-js lo renueva.
     import Keycloak from "https://cdn.jsdelivr.net/npm/keycloak-js@26.1.4/+esm";
     const kc = new Keycloak({ url: location.origin + "/auth", realm: "nubebank", clientId: "banca-web" });
     await kc.init({ onLoad: "login-required", pkceMethod: "S256", checkLoginIframe: false });
-    const authHeader = async () => { await kc.updateToken(30); return { Authorization: "Bearer " + kc.token }; };
-    const ROLES = ["cliente", "ejecutivo"];
-    document.getElementById("salir").onclick = () => kc.logout({ redirectUri: location.href });
-    document.getElementById("usuario").textContent =
-      kc.tokenParsed.preferred_username + (kc.tokenParsed.numeroCliente ? " · " + kc.tokenParsed.numeroCliente : "");
-    if (!ROLES.some((r) => kc.hasRealmRole(r))) {
-      const p = document.createElement("p");
-      p.style.padding = "24px";
-      p.textContent = `Tu usuario no tiene permiso para esta página (requiere rol: ${ROLES.join(" o ")}).`;
-      document.querySelector("main").replaceChildren(p);
+
+    // ---------------- Utilidades ----------------
+    const $ = (id) => document.getElementById(id);
+    // Crea elementos SIEMPRE con textContent (nunca innerHTML con datos): sin XSS.
+    function h(tag, props, ...hijos) {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (v == null || v === false) continue;
+        if (k === "class") e.className = v;
+        else if (k === "text") e.textContent = v;
+        else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+        else if (k === "style") e.style.cssText = v;
+        else e.setAttribute(k, v === true ? "" : v);
+      }
+      for (const c of hijos.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+      return e;
+    }
+    const NS = "http://www.w3.org/2000/svg";
+    function icono(nombre, extra = "") {
+      const s = document.createElementNS(NS, "svg"); s.setAttribute("class", "i " + extra);
+      const u = document.createElementNS(NS, "use"); u.setAttribute("href", "#i-" + nombre); s.append(u); return s;
+    }
+    const fmt = (monto, moneda) => {
+      const n = Number(monto);
+      const neg = n < 0 ? "-" : "";
+      const [ent, dec = "00"] = Math.abs(n).toFixed(moneda === "CLP" ? 0 : 2).split(".");
+      const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      return moneda === "CLP" ? `${neg}$ ${miles}` : `${neg}US$ ${miles},${dec}`;
+    };
+    const oculto = (txt) => (S.ocultar ? "••••••" : txt);
+    const enmascarar = (num) => "•••• " + String(num).slice(-4);
+    const fecha = (d) => new Date(d).toLocaleDateString("es-CL", { day: "2-digit", month: "short" });
+    const fechaHora = (d) => new Date(d).toLocaleString("es-CL", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    const hora = (d) => new Date(d).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const TIPOS = { CORRIENTE: "Cuenta Corriente", VISTA: "Cuenta Vista", AHORRO: "Cuenta de Ahorro" };
+    const ESTADOS_TX = { COMPLETADA: "Completada", RECHAZADA: "Rechazada", REVERSADA: "Reversada", PENDIENTE: "Pendiente", DEBITADA: "Debitada", COMPENSANDO: "Compensando" };
+    const pill = (estado, texto) => h("span", { class: "pill " + estado, text: texto || ESTADOS_TX[estado] || estado });
+    function toast(texto, ic = "check") {
+      const t = h("div", { class: "toast" }, icono(ic), h("span", { text: texto }));
+      $("toasts").append(t); setTimeout(() => t.remove(), 3800);
+    }
+    const guardarPref = (k, v) => { try { localStorage.setItem("nb." + k, v); } catch { /* sin almacenamiento */ } };
+    const leerPref = (k) => { try { return localStorage.getItem("nb." + k); } catch { return null; } };
+
+    // ---------------- Estado ----------------
+    const tk = kc.tokenParsed;
+    const esEjecutivo = kc.hasRealmRole("ejecutivo");
+    const S = {
+      cuentas: [], transferencias: [], movs: {}, sel: null, cargado: false,
+      ocultar: leerPref("ocultar") === "1",
+      trazas: [],                 // últimas llamadas a la API (para Operaciones)
+      latencias: {},              // servicio -> [ms...]
+      vistas: Number(leerPref("vistas") || 0),
+    };
+
+    // ---------------- Sesión y permisos ----------------
+    $("salir").onclick = () => kc.logout({ redirectUri: location.origin + "/" });
+    if (!kc.hasRealmRole("cliente") && !esEjecutivo) {
+      $("vista").replaceChildren(h("div", { class: "card empty" }, icono("lock"), h("p", { text: "Tu usuario no tiene permiso para la banca en línea (requiere rol cliente o ejecutivo)." })));
       throw new Error("sin permiso");
     }
-    const $ = (id) => document.getElementById(id);
-    let cuentasPorNumero = {}, seleccion = null;
+    const nombreCorto = tk.given_name || tk.preferred_username;
+    $("nombre").textContent = tk.name || tk.preferred_username;
+    $("rol").textContent = esEjecutivo ? "Ejecutivo · acceso total" : (tk.numeroCliente || "Cliente");
+    $("avatar").textContent = ((tk.given_name || tk.preferred_username || "?").charAt(0) + (tk.family_name || "").charAt(0)).toUpperCase();
 
-    const fmt = (monto, moneda) => {
-      const [ent, dec = "00"] = String(monto).split(".");
-      const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-      return moneda === "CLP" ? `$ ${miles}` : `US$ ${miles},${dec.padEnd(2, "0")}`;
-    };
-    const el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
-    const pill = (estado) => el("span", estado, "pill " + estado);
-    function aviso(texto, tipo = "ok") { $("msg").textContent = texto; $("msg").className = "msg " + tipo; }
+    // Cuenta regresiva de la sesión (la sesión de Keycloak expira por inactividad).
+    setInterval(() => {
+      const exp = kc.refreshTokenParsed?.exp;
+      if (!exp) return;
+      const s = Math.max(0, exp - Math.floor(Date.now() / 1000));
+      $("sesion").textContent = `Sesión segura · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      $("dotSesion").className = "dot" + (s < 120 ? " bad" : s < 300 ? " mid" : "");
+    }, 1000);
 
+    // ---------------- Tema claro / oscuro ----------------
+    function aplicarTema(t) {
+      document.documentElement.dataset.theme = t;
+      $("tema").replaceChildren(icono(t === "dark" ? "sun" : "moon"));
+    }
+    aplicarTema(leerPref("tema") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+    $("tema").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; aplicarTema(t); guardarPref("tema", t); };
+
+    // ---------------- API (con trazas para Operaciones) ----------------
     async function api(metodo, url, body, headers = {}) {
+      await kc.updateToken(30).catch(() => kc.login());
+      const t0 = performance.now();
       const r = await fetch(url, {
         method: metodo,
-        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers, ...(await authHeader()) },
+        headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers, Authorization: "Bearer " + kc.token },
         body: body ? JSON.stringify(body) : undefined,
       });
+      const ms = Math.round(performance.now() - t0);
+      const servicio = (url.match(/^\/api\/([a-z]+)/) || [])[1] || "otro";
+      S.trazas.unshift({ fecha: new Date(), metodo, ruta: url.split("?")[0], status: r.status, ms, rid: r.headers.get("X-Request-Id") || "—", servicio });
+      S.trazas.length = Math.min(S.trazas.length, 40);
+      (S.latencias[servicio] ||= []).push(ms); if (S.latencias[servicio].length > 30) S.latencias[servicio].shift();
       const data = await r.json().catch(() => ({}));
+      if (r.status === 429) throw new Error("Demasiadas solicitudes seguidas; espera un momento");
       if (!r.ok && r.status !== 422) throw new Error(data.error || `HTTP ${r.status}`);
       return { status: r.status, data };
     }
 
-    // Las cuentas vienen del servicio Cuentas, a través del MISMO gateway.
+    // ---------------- Carga de datos ----------------
+    const propias = () => S.cuentas.filter((c) => c.estado !== "CERRADA");
+    const esPropia = (num) => !esEjecutivo && S.cuentas.some((c) => c.numeroCuenta === num);
+
     async function cargarCuentas() {
       const { data } = await api("GET", "/api/cuentas");
-      cuentasPorNumero = Object.fromEntries(data.map((c) => [c.numeroCuenta, c]));
-      const actual = $("origen").value;
-      $("origen").replaceChildren(...data.filter((c) => c.estado === "ACTIVA").map((c) => {
-        const o = el("option", `${c.numeroCuenta} · ${c.clienteId} · ${fmt(c.saldo, c.moneda)}`); o.value = c.numeroCuenta; return o;
-      }));
-      if (actual && cuentasPorNumero[actual]) $("origen").value = actual;
-      $("cuentasLista").replaceChildren(...data.map((c) => { const o = el("option"); o.value = c.numeroCuenta; o.label = `${c.clienteId} ${c.moneda}`; return o; }));
+      // Ejecutivo: ve todas (hasta 200). Para el panel se priorizan las de mayor saldo.
+      S.cuentas = esEjecutivo ? data.slice().sort((a, b) => Number(b.saldo) - Number(a.saldo)) : data;
+      if (!S.sel || !S.cuentas.some((c) => c.numeroCuenta === S.sel)) S.sel = S.cuentas[0]?.numeroCuenta || null;
     }
-
     async function cargarTransferencias() {
-      try {
-        const { data } = await api("GET", "/api/transferencias");
-        const filas = data.map((t) => {
-          const tr = el("tr");
-          if (seleccion === t.id) tr.className = "sel";
-          const est = el("td"); est.append(pill(t.estado));
-          tr.append(el("td", new Date(t.creada).toLocaleString("es")), el("td", t.cuentaOrigen, "mono"), el("td", t.cuentaDestino, "mono"),
-            el("td", fmt(t.monto, t.moneda), "num"), est);
-          tr.onclick = () => verDetalle(t.id);
-          return tr;
-        });
-        if (!filas.length) { const tr = el("tr"); const c = el("td", "Aún no hay transferencias", "empty"); c.colSpan = 5; tr.append(c); filas.push(tr); }
-        $("tabla").replaceChildren(...filas);
-        if (seleccion) verDetalle(seleccion, true);
-      } catch (e) { /* se reintenta en el próximo ciclo */ }
+      const { data } = await api("GET", "/api/transferencias");
+      S.transferencias = data;
+      actualizarCampana();
+    }
+    async function cargarMovs(numero, forzar) {
+      if (!numero) return [];
+      if (S.movs[numero] && !forzar) return S.movs[numero];
+      const { data } = await api("GET", `/api/cuentas/${encodeURIComponent(numero)}/movimientos`);
+      S.movs[numero] = data; return data;
     }
 
-    async function verDetalle(id, silencioso) {
-      seleccion = id;
+    // ---------------- Campana: actividad reciente ----------------
+    let vistasCampana = Number(leerPref("campana") || 0);
+    function actualizarCampana() {
+      const nuevas = S.transferencias.filter((t) => new Date(t.creada).getTime() > vistasCampana).length;
+      $("badge").hidden = !nuevas; $("badge").textContent = nuevas > 9 ? "9+" : nuevas;
+    }
+    $("campana").onclick = (ev) => {
+      ev.stopPropagation();
+      const pop = $("pop");
+      const items = S.transferencias.slice(0, 6).map((t) => h("div", { class: "it", onclick: () => { pop.classList.remove("on"); abrirTransferencia(t.id); } },
+        h("div", {}, h("b", { text: describirTx(t) }), h("div", { class: "small muted", text: fechaHora(t.creada) })),
+        h("div", { style: "text-align:right" }, h("div", { class: "num", text: fmt(t.monto, t.moneda) }), pill(t.estado))));
+      pop.replaceChildren(h("div", { class: "small muted", style: "padding:6px 10px", text: "Actividad reciente" }),
+        ...(items.length ? items : [h("div", { class: "empty", text: "Sin actividad todavía" })]));
+      pop.classList.toggle("on");
+      vistasCampana = Date.now(); guardarPref("campana", vistasCampana); actualizarCampana();
+    };
+    document.addEventListener("click", () => $("pop").classList.remove("on"));
+    $("pop").addEventListener("click", (e) => e.stopPropagation());
+
+    function describirTx(t) {
+      if (esEjecutivo) return `${t.cuentaOrigen} → ${t.cuentaDestino}`;
+      const sale = esPropia(t.cuentaOrigen), entra = esPropia(t.cuentaDestino);
+      if (sale && entra) return "Traspaso entre mis cuentas";
+      return sale ? `Transferencia a ${enmascarar(t.cuentaDestino)}` : `Recibida de ${enmascarar(t.cuentaOrigen)}`;
+    }
+
+    // =====================================================================
+    //  Navegación
+    // =====================================================================
+    const RUTAS = {
+      inicio: { t: "Inicio", ic: "home", fn: vistaInicio },
+      cuentas: { t: "Mis cuentas", ic: "card", fn: vistaCuentas },
+      transferir: { t: "Transferir", ic: "send", fn: vistaTransferir },
+      actividad: { t: "Actividad", ic: "list", fn: vistaActividad },
+      ...(esEjecutivo ? { operaciones: { t: "Operaciones", ic: "pulse", fn: vistaOperaciones, sep: "Back-office" } } : {}),
+    };
+    if (esEjecutivo) RUTAS.cuentas.t = "Cuentas";
+    $("nav").replaceChildren(...Object.entries(RUTAS).flatMap(([k, r]) => [
+      r.sep ? h("div", { class: "sep", text: r.sep }) : null,
+      h("a", { href: "#/" + k, "data-r": k }, icono(r.ic), h("span", { text: r.t })),
+    ]).filter(Boolean));
+    if (esEjecutivo) {
+      $("nav").append(
+        h("a", { href: "/backoffice/clientes/" }, icono("user"), h("span", { text: "Clientes" })),
+        h("a", { href: "/backoffice/auditoria/" }, icono("shield"), h("span", { text: "Auditoría" })));
+    }
+
+    let rutaActual = null, temporizador = null;
+    function navegar() {
+      const k = (location.hash.match(/^#\/(\w+)/) || [])[1];
+      const ruta = RUTAS[k] ? k : "inicio";
+      rutaActual = ruta;
+      clearInterval(temporizador); temporizador = null;
+      document.querySelectorAll("#nav a[data-r]").forEach((a) => a.classList.toggle("on", a.dataset.r === ruta));
+      $("titulo").textContent = RUTAS[ruta].t;
+      $("subtitulo").textContent = new Date().toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      window.scrollTo(0, 0);
+      RUTAS[ruta].fn();
+    }
+    window.addEventListener("hashchange", navegar);
+
+    // =====================================================================
+    //  INICIO
+    // =====================================================================
+    function saludo() { const hh = new Date().getHours(); return hh < 12 ? "Buenos días" : hh < 20 ? "Buenas tardes" : "Buenas noches"; }
+
+    function tarjeta(c, alClic) {
+      const clase = ["tarjeta", c.moneda === "USD" ? "USD" : c.tipo, c.estado === "BLOQUEADA" ? "BLOQUEADA" : "", S.sel === c.numeroCuenta ? "sel" : ""].join(" ");
+      return h("div", { class: clase, onclick: () => alClic(c), role: "button", tabindex: "0" },
+        h("div", { class: "t1" }, h("div", {}, h("div", { class: "tipo", text: TIPOS[c.tipo] || c.tipo }), h("div", { text: esEjecutivo ? c.clienteId : c.moneda })), h("div", { class: "chipcard" })),
+        h("div", {}, h("div", { class: "small", style: "opacity:.8", text: c.estado === "BLOQUEADA" ? "Cuenta bloqueada" : "Saldo disponible" }), h("div", { class: "saldo num", text: oculto(fmt(c.saldo, c.moneda)) })),
+        h("div", { class: "t3" }, h("span", { class: "numero", text: enmascarar(c.numeroCuenta) }), h("span", { text: "NubeBank" })));
+    }
+
+    function graficoSaldo(movs, moneda) {
+      const pts = movs.slice().reverse().map((m) => ({ v: Number(m.saldoResultante), f: m.fecha, d: m.descripcion || m.tipo }));
+      const caja = h("div", { class: "grafico" });
+      if (pts.length < 2) { caja.append(h("div", { class: "empty" }, icono("pulse"), h("p", { text: "Aún no hay suficientes movimientos para graficar." }))); return caja; }
+      const W = 640, H = 230, P = { l: 8, r: 8, t: 16, b: 26 };
+      const min = Math.min(...pts.map((p) => p.v)), max = Math.max(...pts.map((p) => p.v));
+      const rango = max - min || 1;
+      const x = (i) => P.l + (i * (W - P.l - P.r)) / (pts.length - 1);
+      const y = (v) => P.t + (1 - (v - min) / rango) * (H - P.t - P.b);
+      const linea = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+      const area = `${linea}L${x(pts.length - 1).toFixed(1)},${H - P.b}L${x(0).toFixed(1)},${H - P.b}Z`;
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "none");
+      // Solo números calculados aquí: seguro usar innerHTML.
+      svg.innerHTML = `
+        <defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#13b5a6" stop-opacity=".35"/><stop offset="1" stop-color="#13b5a6" stop-opacity="0"/></linearGradient></defs>
+        ${[0, 1, 2, 3].map((k) => `<line x1="0" x2="${W}" y1="${P.t + (k * (H - P.t - P.b)) / 3}" y2="${P.t + (k * (H - P.t - P.b)) / 3}" stroke="currentColor" stroke-opacity=".08"/>`).join("")}
+        <path d="${area}" fill="url(#gArea)"/>
+        <path d="${linea}" fill="none" stroke="#13b5a6" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+        <line id="cursorL" x1="0" x2="0" y1="${P.t}" y2="${H - P.b}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 3" visibility="hidden" vector-effect="non-scaling-stroke"/>`;
+      svg.style.color = "var(--text)";
+      const tip = h("div", { class: "tip" });
+      const punto = h("div", { style: "position:absolute;width:12px;height:12px;border-radius:50%;background:#13b5a6;border:3px solid var(--surface);transform:translate(-50%,-50%);opacity:0;pointer-events:none;box-shadow:0 0 0 4px rgba(19,181,166,.25)" });
+      svg.addEventListener("mousemove", (ev) => {
+        const r = svg.getBoundingClientRect();
+        const i = Math.max(0, Math.min(pts.length - 1, Math.round(((ev.clientX - r.left) / r.width * W - P.l) / ((W - P.l - P.r) / (pts.length - 1)))));
+        const px = (x(i) / W) * r.width, py = (y(pts[i].v) / H) * r.height;
+        tip.textContent = `${oculto(fmt(pts[i].v, moneda))} · ${fecha(pts[i].f)} · ${pts[i].d}`;
+        Object.assign(tip.style, { left: px + "px", top: py + "px", opacity: 1 });
+        Object.assign(punto.style, { left: px + "px", top: py + "px", opacity: 1 });
+        const l = svg.querySelector("#cursorL"); l.setAttribute("x1", x(i)); l.setAttribute("x2", x(i)); l.setAttribute("visibility", "visible");
+      });
+      svg.addEventListener("mouseleave", () => { tip.style.opacity = 0; punto.style.opacity = 0; svg.querySelector("#cursorL").setAttribute("visibility", "hidden"); });
+      const eje = h("div", { class: "small muted", style: "display:flex;justify-content:space-between;margin-top:4px" },
+        h("span", { text: fecha(pts[0].f) }), h("span", { text: `Mín ${oculto(fmt(min, moneda))} · Máx ${oculto(fmt(max, moneda))}` }), h("span", { text: fecha(pts.at(-1).f) }));
+      caja.append(svg, punto, tip, eje);
+      return caja;
+    }
+
+    function itemMov(m, moneda) {
+      const entra = m.tipo === "DEPOSITO";
+      return h("div", { class: "mov" },
+        h("div", { class: "ic " + (entra ? "in" : "out") }, icono(entra ? "in" : "up")),
+        h("div", { style: "min-width:0" }, h("div", { class: "d", text: m.descripcion || (entra ? "Abono" : "Cargo") }), h("div", { class: "small muted", text: `${fechaHora(m.fecha)} · ${enmascarar(m.numeroCuenta)}` })),
+        h("div", {}, h("div", { class: "m num" + (entra ? " in" : ""), text: (entra ? "+ " : "− ") + oculto(fmt(m.monto, moneda)) }), h("div", { class: "s num", text: "Saldo " + oculto(fmt(m.saldoResultante, moneda)) })));
+    }
+
+    async function vistaInicio() {
+      const v = $("vista");
+      v.replaceChildren(h("div", { class: "skel", style: "height:160px" }), h("div", { class: "skel", style: "height:180px" }), h("div", { class: "skel", style: "height:280px" }));
+      try { await Promise.all([cargarCuentas(), cargarTransferencias()]); }
+      catch (e) { v.replaceChildren(errorCard(e)); return; }
+      const sel = S.cuentas.find((c) => c.numeroCuenta === S.sel);
+      const movs = sel ? await cargarMovs(sel.numeroCuenta, true).catch(() => []) : [];
+      if (rutaActual !== "inicio") return;
+
+      const clp = propias().filter((c) => c.moneda === "CLP").reduce((s, c) => s + Number(c.saldo), 0);
+      const usd = propias().filter((c) => c.moneda === "USD").reduce((s, c) => s + Number(c.saldo), 0);
+      const ojo = h("button", { class: "ojo", title: S.ocultar ? "Mostrar saldos" : "Ocultar saldos", onclick: () => { S.ocultar = !S.ocultar; guardarPref("ocultar", S.ocultar ? "1" : "0"); vistaInicio(); } }, icono(S.ocultar ? "eye" : "eyeoff"));
+      const hero = h("section", { class: "hero" },
+        h("div", { class: "card patrimonio" },
+          h("div", { style: "position:relative;z-index:1" },
+            h("div", { style: "font-size:1.15rem;font-weight:600;margin-bottom:14px", text: esEjecutivo ? `${saludo()}, ${nombreCorto}. Vista consolidada del banco` : `${saludo()}, ${nombreCorto}` }),
+            h("div", { class: "lbl" }, h("span", { text: esEjecutivo ? "Saldos administrados en pesos" : "Saldo total disponible en pesos" }), ojo),
+            h("div", { class: "monto num", text: oculto(fmt(clp, "CLP")) }),
+            h("div", { class: "otros" },
+              h("div", {}, h("span", { style: "opacity:.75", text: "En dólares" }), h("b", { class: "num", text: oculto(fmt(usd, "USD")) })),
+              h("div", {}, h("span", { style: "opacity:.75", text: esEjecutivo ? "Cuentas" : "Productos" }), h("b", { text: `${propias().length} ${propias().length === 1 ? "cuenta" : "cuentas"}` })),
+              h("div", {}, h("span", { style: "opacity:.75", text: "Transferencias recientes" }), h("b", { text: String(S.transferencias.length) }))))),
+        h("div", { class: "rapidas" },
+          h("a", { class: "rapida", href: "#/transferir" }, h("div", { class: "ic" }, icono("send")), "Transferir"),
+          h("a", { class: "rapida", href: "#/cuentas" }, h("div", { class: "ic" }, icono("doc")), "Cartola"),
+          h("button", { class: "rapida", onclick: () => copiarDatos(sel) }, h("div", { class: "ic" }, icono("copy")), "Mis datos"),
+          h("button", { class: "rapida off", title: "Próximamente", onclick: () => toast("Pago de cuentas: próximamente", "clock") }, h("div", { class: "ic" }, icono("bill")), "Pagar")));
+
+      const tarjetas = h("section", {},
+        h("div", { class: "card-h" }, h("h2", { text: esEjecutivo ? "Cuentas con mayor saldo" : "Mis productos" }), h("a", { class: "link", href: "#/cuentas", text: "Ver todas →" })),
+        S.cuentas.length
+          ? h("div", { class: "tarjetas" }, S.cuentas.slice(0, esEjecutivo ? 8 : 20).map((c) => tarjeta(c, (cc) => { S.sel = cc.numeroCuenta; vistaInicio(); })))
+          : h("div", { class: "card empty" }, icono("card"), h("p", { text: "Aún no tienes cuentas. Un ejecutivo puede abrirte una." })));
+
+      // Ingresos y egresos del mes (de la cuenta seleccionada)
+      const mes = new Date(); mes.setDate(1); mes.setHours(0, 0, 0, 0);
+      const delMes = movs.filter((m) => new Date(m.fecha) >= mes);
+      const ingresos = delMes.filter((m) => m.tipo === "DEPOSITO").reduce((s, m) => s + Number(m.monto), 0);
+      const egresos = delMes.filter((m) => m.tipo !== "DEPOSITO").reduce((s, m) => s + Number(m.monto), 0);
+      const tope = Math.max(ingresos, egresos, 1);
+      const mon = sel?.moneda || "CLP";
+      // Destinos más frecuentes (por monto) del mes
+      const porDestino = {};
+      S.transferencias.filter((t) => t.estado === "COMPLETADA" && t.cuentaOrigen === sel?.numeroCuenta && new Date(t.creada) >= mes)
+        .forEach((t) => { porDestino[t.cuentaDestino] = (porDestino[t.cuentaDestino] || 0) + Number(t.monto); });
+      const top = Object.entries(porDestino).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      const topMax = top[0]?.[1] || 1;
+      const colores = ["#13b5a6", "#1f6fe0", "#7a5cf0", "#e0a400"];
+
+      const graf = h("section", { class: "grid-2" },
+        h("div", { class: "card" },
+          h("div", { class: "card-h" }, h("div", {}, h("h2", { text: "Evolución del saldo" }), h("div", { class: "small muted", text: sel ? `${TIPOS[sel.tipo]} ${enmascarar(sel.numeroCuenta)} · últimos ${movs.length} movimientos` : "" }))),
+          graficoSaldo(movs, mon)),
+        h("div", { class: "card" },
+          h("div", { class: "card-h" }, h("h2", { text: "Este mes" }), h("span", { class: "small muted", text: new Date().toLocaleDateString("es-CL", { month: "long", year: "numeric" }) })),
+          h("div", { class: "resumen-mes" },
+            h("div", { class: "kpi" }, h("div", { class: "l" }, h("span", { class: "dot" }), "Ingresos"), h("div", { class: "v num", style: "color:var(--ok)", text: oculto(fmt(ingresos, mon)) })),
+            h("div", { class: "kpi" }, h("div", { class: "l" }, h("span", { class: "dot bad" }), "Egresos"), h("div", { class: "v num", style: "color:var(--danger)", text: oculto(fmt(egresos, mon)) }))),
+          h("div", { class: "barras" },
+            barra("Ingresos", ingresos / tope, "var(--ok)", oculto(fmt(ingresos, mon))),
+            barra("Egresos", egresos / tope, "var(--danger)", oculto(fmt(egresos, mon))),
+            top.length ? h("div", { class: "small muted", style: "margin-top:6px", text: "Principales destinos del mes" }) : null,
+            top.map(([dest, monto], i) => barra(enmascarar(dest), monto / topMax, colores[i], oculto(fmt(monto, mon)))))));
+
+      const ultimos = h("section", { class: "grid-2" },
+        h("div", { class: "card" },
+          h("div", { class: "card-h" }, h("h2", { text: "Últimos movimientos" }), h("a", { class: "link", href: "#/cuentas", text: "Ver cartola →" })),
+          movs.length ? h("div", { class: "movs" }, movs.slice(0, 6).map((m) => itemMov(m, mon))) : h("div", { class: "empty", text: "Sin movimientos en esta cuenta." })),
+        h("div", { class: "card" },
+          h("div", { class: "card-h" }, h("h2", { text: "Transferencias" }), h("a", { class: "link", href: "#/actividad", text: "Ver todas →" })),
+          S.transferencias.length
+            ? h("div", { class: "movs" }, S.transferencias.slice(0, 5).map((t) => h("div", { class: "mov", style: "cursor:pointer", onclick: () => abrirTransferencia(t.id) },
+                h("div", { class: "ic " + (esPropia(t.cuentaDestino) && !esPropia(t.cuentaOrigen) ? "in" : "out") }, icono(esPropia(t.cuentaDestino) && !esPropia(t.cuentaOrigen) ? "in" : "send")),
+                h("div", { style: "min-width:0" }, h("div", { class: "d", text: t.descripcion || describirTx(t) }), h("div", { class: "small muted", text: fechaHora(t.creada) })),
+                h("div", { style: "text-align:right;display:grid;gap:4px;justify-items:end" }, h("b", { class: "num", text: oculto(fmt(t.monto, t.moneda)) }), pill(t.estado)))))
+            : h("div", { class: "empty", text: "Aún no hay transferencias." })));
+
+      v.replaceChildren(hero, tarjetas, graf, ultimos);
+      temporizador = setInterval(refrescoSilencioso, 15000);
+    }
+    function barra(etq, frac, color, valor) {
+      return h("div", { class: "barra" }, h("div", { class: "cab" }, h("span", { text: etq }), h("b", { class: "num", text: valor })),
+        h("div", { class: "pista" }, h("div", { class: "lleno", style: `width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%;background:${color}` })));
+    }
+    async function refrescoSilencioso() {
+      // Refresco suave: el gateway limita a 10 peticiones/s por IP.
+      try {
+        const antes = JSON.stringify(S.cuentas.map((c) => c.saldo)) + S.transferencias[0]?.id + S.transferencias[0]?.estado;
+        await Promise.all([cargarCuentas(), cargarTransferencias()]);
+        const despues = JSON.stringify(S.cuentas.map((c) => c.saldo)) + S.transferencias[0]?.id + S.transferencias[0]?.estado;
+        if (antes !== despues && rutaActual === "inicio") vistaInicio();
+      } catch { /* se reintenta en el próximo ciclo */ }
+    }
+    function errorCard(e) {
+      return h("div", { class: "card empty" }, icono("x"), h("p", { text: "No pudimos cargar tu información: " + e.message }),
+        h("button", { class: "btn ghost sm", style: "margin-top:10px", onclick: navegar, text: "Reintentar" }));
+    }
+    function copiarDatos(c) {
+      if (!c) return;
+      const txt = `Banco: NubeBank\nTipo: ${TIPOS[c.tipo]}\nN° de cuenta: ${c.numeroCuenta}\nMoneda: ${c.moneda}\nTitular: ${tk.name || tk.preferred_username}${tk.numeroCliente ? "\nN° cliente: " + tk.numeroCliente : ""}`;
+      navigator.clipboard?.writeText(txt).then(() => toast("Datos de la cuenta copiados"), () => toast("No se pudo copiar", "x"));
+    }
+
+    // =====================================================================
+    //  MIS CUENTAS (detalle + cartola)
+    // =====================================================================
+    async function vistaCuentas() {
+      const v = $("vista");
+      v.replaceChildren(h("div", { class: "skel", style: "height:180px" }), h("div", { class: "skel", style: "height:380px" }));
+      try { await cargarCuentas(); } catch (e) { v.replaceChildren(errorCard(e)); return; }
+      const c = S.cuentas.find((x) => x.numeroCuenta === S.sel);
+      if (!c) { v.replaceChildren(h("div", { class: "card empty" }, icono("card"), h("p", { text: "No hay cuentas para mostrar." }))); return; }
+      const movs = await cargarMovs(c.numeroCuenta, true).catch(() => []);
+      if (rutaActual !== "cuentas") return;
+      let filtro = "TODOS";
+
+      const lista = h("div", { class: "tarjetas" }, S.cuentas.slice(0, esEjecutivo ? 24 : 50).map((x) => tarjeta(x, (cc) => { S.sel = cc.numeroCuenta; vistaCuentas(); })));
+      const ficha = h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h2", { text: "Datos de la cuenta" }), pill(c.estado, c.estado === "ACTIVA" ? "Activa" : c.estado === "BLOQUEADA" ? "Bloqueada" : "Cerrada")),
+        h("dl", { class: "kv" },
+          h("dt", { text: "Producto" }), h("dd", { text: TIPOS[c.tipo] }),
+          h("dt", { text: "N° de cuenta" }), h("dd", { class: "mono", text: c.numeroCuenta }),
+          h("dt", { text: "Moneda" }), h("dd", { text: c.moneda === "CLP" ? "Pesos chilenos (CLP)" : "Dólares (USD)" }),
+          h("dt", { text: "Titular" }), h("dd", { text: esEjecutivo ? c.clienteId : (tk.name || tk.preferred_username) }),
+          h("dt", { text: "Apertura" }), h("dd", { text: new Date(c.fechaApertura).toLocaleDateString("es-CL", { day: "numeric", month: "long", year: "numeric" }) }),
+          h("dt", { text: "Saldo disponible" }), h("dd", { class: "num", style: "font-size:1.2rem", text: oculto(fmt(c.saldo, c.moneda)) })),
+        h("div", { style: "display:flex;gap:8px;margin-top:18px;flex-wrap:wrap" },
+          h("a", { class: "btn sm", href: "#/transferir" }, icono("send"), "Transferir"),
+          h("button", { class: "btn ghost sm", onclick: () => copiarDatos(c) }, icono("copy"), "Copiar datos"),
+          h("button", { class: "btn ghost sm", onclick: () => descargarCartola(c, movs) }, icono("down"), "Descargar CSV")));
+
+      const cuerpo = h("tbody");
+      const pintar = () => {
+        const fil = movs.filter((m) => filtro === "TODOS" || (filtro === "ABONOS") === (m.tipo === "DEPOSITO"));
+        cuerpo.replaceChildren(...(fil.length ? fil.map((m) => {
+          const entra = m.tipo === "DEPOSITO";
+          return h("tr", {},
+            h("td", { text: fechaHora(m.fecha) }),
+            h("td", {}, h("div", { style: "display:flex;align-items:center;gap:10px" }, h("span", { class: "pill " + (entra ? "COMPLETADA" : "PENDIENTE"), text: entra ? "Abono" : "Cargo" }), h("span", { text: m.descripcion || "—" }))),
+            h("td", { class: "r num", style: entra ? "color:var(--ok);font-weight:600" : "", text: entra ? oculto(fmt(m.monto, c.moneda)) : "" }),
+            h("td", { class: "r num", style: entra ? "" : "color:var(--danger);font-weight:600", text: entra ? "" : oculto(fmt(m.monto, c.moneda)) }),
+            h("td", { class: "r num", text: oculto(fmt(m.saldoResultante, c.moneda)) }));
+        }) : [h("tr", {}, h("td", { colspan: 5, class: "empty", text: "Sin movimientos" }))]));
+      };
+      const chips = ["TODOS", "ABONOS", "CARGOS"].map((f) => h("button", { class: "chip" + (f === filtro ? " on" : ""), text: f[0] + f.slice(1).toLowerCase(),
+        onclick: (ev) => { filtro = f; chips.forEach((x) => x.classList.remove("on")); ev.currentTarget.classList.add("on"); pintar(); } }));
+      pintar();
+      const cartola = h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("div", {}, h("h2", { text: "Cartola" }), h("div", { class: "small muted", text: `Últimos ${movs.length} movimientos` })), h("div", { class: "filtros" }, chips)),
+        h("div", { class: "tabla-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { text: "Fecha" }), h("th", { text: "Descripción" }), h("th", { class: "r", text: "Abonos" }), h("th", { class: "r", text: "Cargos" }), h("th", { class: "r", text: "Saldo" }))), cuerpo)));
+
+      v.replaceChildren(lista, h("section", { class: "grid-2", style: "grid-template-columns:1fr 1.8fr" }, ficha,
+        h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", { text: "Evolución del saldo" })), graficoSaldo(movs, c.moneda))), cartola);
+    }
+    function descargarCartola(c, movs) {
+      const filas = [["fecha", "tipo", "descripcion", "monto", "saldo"], ...movs.map((m) => [new Date(m.fecha).toISOString(), m.tipo, (m.descripcion || "").replaceAll('"', "'"), m.monto, m.saldoResultante])];
+      const csv = filas.map((f) => f.map((x) => `"${x}"`).join(";")).join("\n");
+      const a = h("a", { href: URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })), download: `cartola-${c.numeroCuenta}.csv` });
+      a.click(); URL.revokeObjectURL(a.href); toast("Cartola descargada");
+    }
+
+    // =====================================================================
+    //  TRANSFERIR (asistente en 3 pasos + comprobante con seguimiento)
+    // =====================================================================
+    const T = { paso: 1, origen: null, destino: "", monto: "", descripcion: "", resultado: null };
+    async function vistaTransferir() {
+      if (!S.cuentas.length) { try { await Promise.all([cargarCuentas(), cargarTransferencias()]); } catch (e) { $("vista").replaceChildren(errorCard(e)); return; } }
+      if (T.paso === 4 && !T.resultado) T.paso = 1;
+      if (!T.origen || !S.cuentas.some((c) => c.numeroCuenta === T.origen)) T.origen = (S.cuentas.find((c) => c.numeroCuenta === S.sel && c.estado === "ACTIVA") || S.cuentas.find((c) => c.estado === "ACTIVA"))?.numeroCuenta;
+      pintarTransferir();
+    }
+    function pintarTransferir() {
+      const v = $("vista");
+      const origen = S.cuentas.find((c) => c.numeroCuenta === T.origen);
+      const pasos = h("div", { class: "pasos no-print" }, ["Origen y destino", "Monto", "Confirmación"].map((t, i) =>
+        h("div", { class: "paso" + (T.paso === i + 1 ? " on" : T.paso > i + 1 ? " ok" : "") }, h("span", { class: "n" }, T.paso > i + 1 ? icono("check") : String(i + 1)), h("span", { class: "txt", text: t }))));
+      let cuerpo;
+      if (T.paso === 1) cuerpo = paso1();
+      else if (T.paso === 2) cuerpo = paso2(origen);
+      else if (T.paso === 3) cuerpo = paso3(origen);
+      else cuerpo = comprobante();
+      const lateral = h("div", { class: "card no-print" },
+        h("div", { class: "card-h" }, h("h2", { text: "Así protegemos tu dinero" })),
+        h("ol", { class: "tl" },
+          [["shield", "Autenticación OIDC", "Tu contraseña solo la ve el servidor de identidad. Esta página usa un token que caduca en 5 minutos."],
+           ["lock", "Protección contra doble envío", "Cada transferencia lleva una clave única: si se repite por error de red, no se cobra dos veces."],
+           ["swap", "Operación en dos fases", "Primero se debita el origen y luego se abona el destino. Si el abono falla, el dinero vuelve automáticamente."],
+           ["doc", "Registro inmutable", "Cada paso queda en el registro de auditoría del banco."]].map(([ic, t, x]) =>
+            h("li", {}, h("span", { class: "b ok" }, icono(ic)), h("div", {}, h("div", { class: "t", text: t }), h("div", { class: "x", text: x }))))));
+      v.replaceChildren(h("section", { class: "grid-2", style: "grid-template-columns:1.7fr 1fr" }, h("div", { class: "card imprimible" }, T.paso < 4 ? pasos : null, cuerpo), lateral));
+    }
+    function paso1() {
+      const activas = S.cuentas.filter((c) => c.estado === "ACTIVA").slice(0, esEjecutivo ? 12 : 50);
+      const err = h("div", { class: "hint" });
+      const destino = h("input", { class: "input mono", placeholder: "NB0000000000", maxlength: 12, value: T.destino, autocomplete: "off",
+        oninput: (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^NB0-9]/g, ""); T.destino = e.target.value; e.target.classList.remove("bad"); err.textContent = ""; err.className = "hint"; } });
+      // Destinatarios frecuentes: destinos usados antes desde mis cuentas.
+      const frecuentes = [...new Set(S.transferencias.filter((t) => t.estado === "COMPLETADA" && (esEjecutivo || esPropia(t.cuentaOrigen)) && t.cuentaDestino !== T.origen && !esPropia(t.cuentaDestino)).map((t) => t.cuentaDestino))].slice(0, 6);
+      const monedaOrigen = S.cuentas.find((c) => c.numeroCuenta === T.origen)?.moneda;
+      const mias = esEjecutivo ? [] : S.cuentas.filter((c) => c.numeroCuenta !== T.origen && c.estado === "ACTIVA" && c.moneda === monedaOrigen);
+      const elegir = (num) => { T.destino = num; destino.value = num; err.textContent = ""; };
+      return h("div", {},
+        h("label", { class: "f", text: "¿Desde qué cuenta?" }),
+        h("div", { class: "origenes" }, activas.map((c) => h("button", { class: "origen" + (c.numeroCuenta === T.origen ? " sel" : ""), onclick: () => { T.origen = c.numeroCuenta; pintarTransferir(); } },
+          h("span", { class: "tt", text: `${TIPOS[c.tipo]} · ${c.moneda}` }), h("span", { class: "mono muted", text: esEjecutivo ? `${c.numeroCuenta} · ${c.clienteId}` : enmascarar(c.numeroCuenta) }), h("span", { class: "ss num", text: oculto(fmt(c.saldo, c.moneda)) })))),
+        h("label", { class: "f", text: "¿A qué cuenta?" }), destino, err,
+        mias.length ? h("div", {}, h("div", { class: "small muted", style: "margin-top:8px", text: "Entre mis cuentas" }), h("div", { class: "frecuentes" }, mias.map((c) => h("button", { class: "chip", onclick: () => elegir(c.numeroCuenta) }, icono("swap"), `${TIPOS[c.tipo]} ${enmascarar(c.numeroCuenta)}`)))) : null,
+        frecuentes.length ? h("div", {}, h("div", { class: "small muted", style: "margin-top:12px", text: "Destinatarios frecuentes" }), h("div", { class: "frecuentes" }, frecuentes.map((n) => h("button", { class: "chip", onclick: () => elegir(n) }, icono("user"), h("span", { class: "mono", text: n }))))) : null,
+        h("div", { class: "nav-pasos" }, h("span"), h("button", { class: "btn", onclick: () => {
+          if (!T.origen) { err.textContent = "Elige una cuenta de origen"; err.className = "hint err"; return; }
+          if (!/^NB\d{10}$/.test(T.destino)) { err.textContent = "El número de cuenta tiene el formato NB seguido de 10 dígitos"; err.className = "hint err"; destino.classList.add("bad"); return; }
+          if (T.destino === T.origen) { err.textContent = "La cuenta de destino no puede ser la misma que la de origen"; err.className = "hint err"; destino.classList.add("bad"); return; }
+          T.paso = 2; pintarTransferir();
+        } }, "Continuar", icono("arrow"))));
+    }
+    function paso2(origen) {
+      const err = h("div", { class: "hint", style: "text-align:center" });
+      const ej = origen.moneda === "CLP" ? [10000, 50000, 100000] : [50, 100, 500];
+      const monto = h("input", { class: "monto-grande num", inputmode: "decimal", placeholder: origen.moneda === "CLP" ? "$ 0" : "US$ 0", value: T.monto,
+        oninput: (e) => { const limpio = e.target.value.replace(origen.moneda === "CLP" ? /[^0-9]/g : /[^0-9.]/g, ""); e.target.value = limpio; T.monto = limpio; validar(); } });
+      const validar = () => {
+        const n = Number(T.monto);
+        if (n > Number(origen.saldo)) { err.textContent = "El monto supera tu saldo disponible"; err.className = "hint err"; return false; }
+        err.textContent = T.monto ? `Quedarías con ${fmt(Number(origen.saldo) - n, origen.moneda)}` : ""; err.className = "hint"; return true;
+      };
+      const desc = h("input", { class: "input", maxlength: 100, placeholder: "Ej: Arriendo diciembre", value: T.descripcion, oninput: (e) => (T.descripcion = e.target.value) });
+      setTimeout(() => monto.focus(), 0);
+      return h("div", {},
+        h("div", { class: "monto-box" }, h("div", { class: "small muted", text: `Monto en ${origen.moneda} · disponible ${oculto(fmt(origen.saldo, origen.moneda))}` }), monto,
+          h("div", { class: "sugeridos" }, ej.map((x) => h("button", { class: "chip", text: fmt(x, origen.moneda), onclick: () => { T.monto = String(x); monto.value = T.monto; validar(); } })))),
+        err,
+        h("label", { class: "f", text: "Mensaje para el destinatario (opcional)" }), desc,
+        h("div", { class: "nav-pasos" }, h("button", { class: "btn ghost", onclick: () => { T.paso = 1; pintarTransferir(); } }, icono("back"), "Atrás"),
+          h("button", { class: "btn", onclick: () => {
+            const n = Number(T.monto);
+            if (!T.monto || !(n > 0)) { err.textContent = "Ingresa un monto mayor que cero"; err.className = "hint err"; return; }
+            if (origen.moneda === "USD" && !/^\d+(\.\d{1,2})?$/.test(T.monto)) { err.textContent = "Máximo 2 decimales"; err.className = "hint err"; return; }
+            if (!validar()) return;
+            T.paso = 3; pintarTransferir();
+          } }, "Revisar", icono("arrow"))));
+    }
+    function paso3(origen) {
+      const boton = h("button", { class: "btn teal" }, icono("lock"), "Confirmar y transferir");
+      boton.onclick = async () => {
+        boton.disabled = true; boton.replaceChildren("Procesando…");
+        try {
+          const { status, data } = await api("POST", "/api/transferencias",
+            { cuentaOrigen: T.origen, cuentaDestino: T.destino, monto: T.monto, descripcion: T.descripcion.trim() || undefined },
+            { "Idempotency-Key": crypto.randomUUID() });
+          if (status === 422 && !data.id) throw new Error(data.error || "Transferencia rechazada");
+          T.resultado = data; T.paso = 4; pintarTransferir(); seguir(data.id);
+          cargarCuentas().catch(() => {}); S.movs = {};
+        } catch (e) { boton.disabled = false; boton.replaceChildren(icono("lock"), "Confirmar y transferir"); toast(e.message, "x"); }
+      };
+      return h("div", {},
+        h("div", { class: "resumen" },
+          h("div", {}, h("span", { class: "muted", text: "Desde" }), h("b", { class: "mono", text: `${TIPOS[origen.tipo]} ${esEjecutivo ? origen.numeroCuenta : enmascarar(origen.numeroCuenta)}` })),
+          h("div", {}, h("span", { class: "muted", text: "Hacia" }), h("b", { class: "mono", text: (() => { const d = esPropia(T.destino) && S.cuentas.find((c) => c.numeroCuenta === T.destino); return d ? `${TIPOS[d.tipo]} ${enmascarar(d.numeroCuenta)} (propia)` : T.destino; })() })),
+          h("div", {}, h("span", { class: "muted", text: "Mensaje" }), h("span", { text: T.descripcion || "—" })),
+          h("div", {}, h("span", { class: "muted", text: "Comisión" }), h("span", { text: "Sin costo" })),
+          h("div", { class: "tot" }, h("span", { text: "Total a transferir" }), h("span", { class: "num", text: fmt(T.monto, origen.moneda) }))),
+        h("div", { class: "seguridad" }, icono("shield"), h("span", { text: "Revisa los datos: una transferencia completada no se puede anular. Esta operación está protegida contra envíos duplicados." })),
+        h("div", { class: "nav-pasos" }, h("button", { class: "btn ghost", onclick: () => { T.paso = 2; pintarTransferir(); } }, icono("back"), "Atrás"), boton));
+    }
+    const FINALES = ["COMPLETADA", "RECHAZADA", "REVERSADA"];
+    async function seguir(id) {
+      // Sigue la saga en vivo hasta que llega a un estado final (máx. ~40 s).
+      for (let i = 0; i < 40; i++) {
+        try { const { data } = await api("GET", `/api/transferencias/${id}`); if (T.resultado?.id !== id) return; T.resultado = data; if (rutaActual === "transferir" && T.paso === 4) pintarTransferir(); if (FINALES.includes(data.estado)) break; }
+        catch { /* reintento */ }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      cargarCuentas().catch(() => {}); cargarTransferencias().catch(() => {});
+    }
+    function lineaSaga(t) {
+      // Pasos esperados de la saga + lo que realmente ocurrió (eventos guardados).
+      const ev = t.eventos || [];
+      const visto = (e) => ev.find((x) => x.estado === e);
+      const pasos = [
+        { e: "PENDIENTE", t: "Solicitud recibida", ic: "doc" },
+        { e: "DEBITADA", t: "Débito en cuenta de origen", ic: "up" },
+      ];
+      if (visto("COMPENSANDO") || t.estado === "REVERSADA") pasos.push({ e: "COMPENSANDO", t: "Abono falló: devolviendo el dinero", ic: "undo", tono: "warn" }, { e: "REVERSADA", t: "Dinero devuelto al origen", ic: "undo", tono: "warn" });
+      else if (t.estado === "RECHAZADA") pasos.splice(1, 1, { e: "RECHAZADA", t: "Rechazada", ic: "x", tono: "bad" });
+      else pasos.push({ e: "COMPLETADA", t: "Abono en cuenta de destino", ic: "check" });
+      const ultimo = pasos.findIndex((p) => !visto(p.e));
+      return h("ol", { class: "tl" }, pasos.map((p, i) => {
+        const e = visto(p.e);
+        const cls = e ? (p.tono || "ok") : (i === ultimo && !FINALES.includes(t.estado) ? "run" : "wait");
+        return h("li", {}, h("span", { class: "b " + cls }, icono(e ? p.ic : "clock")),
+          h("div", {}, h("div", { class: "t", text: p.t }),
+            h("div", { class: "x", text: e ? `${hora(e.fecha)}${e.detalle ? " · " + e.detalle : ""}${esEjecutivo ? " · pod " + e.pod : ""}` : (cls === "run" ? "En curso…" : "Pendiente") })));
+      }));
+    }
+    function comprobante() {
+      const t = T.resultado;
+      const tono = { COMPLETADA: ["ok", "check", "¡Transferencia exitosa!"], RECHAZADA: ["bad", "x", "Transferencia rechazada"], REVERSADA: ["warn", "undo", "No se pudo completar"] }[t.estado] || ["run", "clock", "Procesando tu transferencia…"];
+      return h("div", { class: "comprobante" },
+        h("div", { class: "sello " + tono[0] }, icono(tono[1])),
+        h("h2", { text: tono[2] }),
+        h("div", { class: "grande num", text: fmt(t.monto, t.moneda) }),
+        t.motivo ? h("p", { class: "muted", style: "margin:-6px 0 14px", text: t.estado === "REVERSADA" ? "El abono al destino falló y el dinero fue devuelto a tu cuenta." : "Motivo: " + t.motivo }) : null,
+        h("div", { class: "resumen" },
+          h("div", {}, h("span", { class: "muted", text: "N° de operación" }), h("b", { class: "mono", text: t.id.slice(0, 8).toUpperCase() })),
+          h("div", {}, h("span", { class: "muted", text: "Fecha" }), h("span", { text: new Date(t.creada).toLocaleString("es-CL") })),
+          h("div", {}, h("span", { class: "muted", text: "Origen" }), h("span", { class: "mono", text: t.cuentaOrigen })),
+          h("div", {}, h("span", { class: "muted", text: "Destino" }), h("span", { class: "mono", text: t.cuentaDestino })),
+          t.descripcion ? h("div", {}, h("span", { class: "muted", text: "Mensaje" }), h("span", { text: t.descripcion })) : null,
+          h("div", {}, h("span", { class: "muted", text: "Estado" }), pill(t.estado))),
+        h("div", { style: "text-align:left;margin-top:20px" }, h("div", { class: "small muted", style: "margin-bottom:10px", text: "Seguimiento en tiempo real" }), lineaSaga(t)),
+        h("div", { class: "nav-pasos" },
+          h("button", { class: "btn ghost", onclick: () => window.print() }, icono("print"), "Imprimir comprobante"),
+          h("button", { class: "btn", onclick: () => { Object.assign(T, { paso: 1, destino: "", monto: "", descripcion: "", resultado: null }); pintarTransferir(); } }, icono("send"), "Nueva transferencia")));
+    }
+
+    // =====================================================================
+    //  ACTIVIDAD (todas las transferencias + detalle lateral)
+    // =====================================================================
+    async function vistaActividad() {
+      const v = $("vista");
+      v.replaceChildren(h("div", { class: "skel", style: "height:420px" }));
+      try { await Promise.all([cargarCuentas(), cargarTransferencias()]); } catch (e) { v.replaceChildren(errorCard(e)); return; }
+      if (rutaActual !== "actividad") return;
+      let estado = "TODAS", q = "";
+      const total = (est) => S.transferencias.filter((t) => est === "TODAS" || t.estado === est).length;
+      const kpis = h("section", { class: "grid-4" },
+        [["Completadas", "COMPLETADA", "var(--ok)", "check"], ["En proceso", "EN_PROCESO", "var(--brand)", "clock"], ["Reversadas", "REVERSADA", "var(--warn)", "undo"], ["Rechazadas", "RECHAZADA", "var(--danger)", "x"]].map(([t, e, col, ic]) =>
+          h("div", { class: "card", style: "display:flex;align-items:center;gap:14px;padding:16px" },
+            h("div", { style: `width:44px;height:44px;border-radius:12px;display:grid;place-items:center;color:${col};background:color-mix(in srgb, ${col} 14%, transparent)` }, icono(ic)),
+            h("div", {}, h("div", { class: "small muted", text: t }), h("div", { style: "font-size:1.5rem;font-weight:700", text: String(e === "EN_PROCESO" ? S.transferencias.filter((x) => !FINALES.includes(x.estado)).length : total(e)) })))));
+      const cuerpo = h("tbody");
+      const pintar = () => {
+        const fil = S.transferencias.filter((t) => (estado === "TODAS" || t.estado === estado) && (!q || [t.cuentaOrigen, t.cuentaDestino, t.descripcion || "", t.id].join(" ").toUpperCase().includes(q)));
+        cuerpo.replaceChildren(...(fil.length ? fil.map((t) => h("tr", { class: "click", onclick: () => abrirTransferencia(t.id) },
+          h("td", { text: fechaHora(t.creada) }),
+          h("td", {}, h("div", { style: "font-weight:600", text: t.descripcion || describirTx(t) }), h("div", { class: "small muted mono", text: `${t.cuentaOrigen} → ${t.cuentaDestino}` })),
+          h("td", { class: "mono small muted", text: t.id.slice(0, 8).toUpperCase() }),
+          h("td", { class: "r num", style: "font-weight:700", text: oculto(fmt(t.monto, t.moneda)) }),
+          h("td", {}, pill(t.estado)))) : [h("tr", {}, h("td", { colspan: 5, class: "empty", text: "No hay transferencias con ese filtro" }))]));
+      };
+      const chips = ["TODAS", "COMPLETADA", "REVERSADA", "RECHAZADA"].map((e) => h("button", { class: "chip" + (e === estado ? " on" : ""), text: e === "TODAS" ? "Todas" : ESTADOS_TX[e],
+        onclick: (ev) => { estado = e; chips.forEach((c) => c.classList.remove("on")); ev.currentTarget.classList.add("on"); pintar(); } }));
+      const buscar = h("input", { class: "input", placeholder: "Buscar cuenta, mensaje u operación…", oninput: (e) => { q = e.target.value.trim().toUpperCase(); pintar(); } });
+      pintar();
+      v.replaceChildren(kpis, h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("div", {}, h("h2", { text: "Transferencias" }), h("div", { class: "small muted", text: `Últimas ${S.transferencias.length} · se actualiza sola` })), h("div", { class: "filtros" }, buscar, chips)),
+        h("div", { class: "tabla-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { text: "Fecha" }), h("th", { text: "Detalle" }), h("th", { text: "Operación" }), h("th", { class: "r", text: "Monto" }), h("th", { text: "Estado" }))), cuerpo))));
+      temporizador = setInterval(async () => { try { await cargarTransferencias(); pintar(); } catch { /* reintento */ } }, 8000);
+    }
+
+    let drawerId = null;
+    async function abrirTransferencia(id) {
+      drawerId = id;
+      $("drawerTitulo").textContent = "Detalle de la transferencia";
+      $("drawerCuerpo").replaceChildren(h("div", { class: "skel", style: "height:300px" }));
+      $("drawer").classList.add("on"); $("velo").classList.add("on"); $("drawer").setAttribute("aria-hidden", "false");
       try {
         const { data: t } = await api("GET", `/api/transferencias/${id}`);
-        const cont = el("div");
-        const cab = el("div"); cab.append(pill(t.estado), el("span", `  ${fmt(t.monto, t.moneda)}`));
-        cont.append(cab, el("p", `${t.cuentaOrigen} → ${t.cuentaDestino}`, "mono"));
-        if (t.motivo) cont.append(el("p", "Motivo: " + t.motivo, "muted"));
-        cont.append(el("p", `Id: ${t.id}`, "muted"));
-        const ol = el("ol", null, "timeline"); ol.style.marginTop = "12px";
-        t.eventos.forEach((e) => {
-          const li = el("li");
-          const d = el("div", null, "det"); d.append(pill(e.estado), el("span", " " + (e.detalle || "")));
-          li.append(d, el("div", `${new Date(e.fecha).toLocaleTimeString("es")} · ${e.pod}`, "meta"));
-          ol.append(li);
-        });
-        cont.append(ol);
-        $("detalle").replaceChildren(cont);
-        if (!silencioso) cargarTransferencias();
-      } catch (e) { $("detalle").textContent = "Error: " + e.message; }
+        if (drawerId !== id) return;
+        $("drawerCuerpo").replaceChildren(
+          h("div", { style: "text-align:center" }, pill(t.estado), h("div", { style: "font-size:2rem;font-weight:700;margin-top:8px", class: "num", text: fmt(t.monto, t.moneda) }), h("div", { class: "muted small", text: describirTx(t) })),
+          h("dl", { class: "kv" },
+            h("dt", { text: "N° de operación" }), h("dd", { class: "mono", text: t.id }),
+            h("dt", { text: "Origen" }), h("dd", { class: "mono", text: t.cuentaOrigen }),
+            h("dt", { text: "Destino" }), h("dd", { class: "mono", text: t.cuentaDestino }),
+            h("dt", { text: "Mensaje" }), h("dd", { text: t.descripcion || "—" }),
+            h("dt", { text: "Creada" }), h("dd", { text: new Date(t.creada).toLocaleString("es-CL") }),
+            t.motivo ? h("dt", { text: "Motivo" }) : null, t.motivo ? h("dd", { text: t.motivo }) : null,
+            esEjecutivo ? h("dt", { text: "Iniciada por" }) : null, esEjecutivo ? h("dd", { text: t.iniciadaPor || "—" }) : null),
+          h("div", {}, h("div", { class: "small muted", style: "margin-bottom:10px", text: "Recorrido de la operación" }), lineaSaga(t)));
+        if (!FINALES.includes(t.estado)) setTimeout(() => drawerId === id && $("drawer").classList.contains("on") && abrirTransferencia(id), 1500);
+      } catch (e) { $("drawerCuerpo").replaceChildren(errorCard(e)); }
+    }
+    const cerrarDrawer = () => { drawerId = null; $("drawer").classList.remove("on"); $("velo").classList.remove("on"); $("drawer").setAttribute("aria-hidden", "true"); };
+    $("cerrarDrawer").onclick = cerrarDrawer; $("velo").onclick = cerrarDrawer;
+    document.addEventListener("keydown", (e) => e.key === "Escape" && cerrarDrawer());
+
+    // =====================================================================
+    //  OPERACIONES (solo ejecutivos): estado de la plataforma en vivo
+    // =====================================================================
+    function sparkline(valores, color = "#13b5a6") {
+      const s = document.createElementNS(NS, "svg"); s.setAttribute("class", "spark"); s.setAttribute("viewBox", "0 0 200 38"); s.setAttribute("preserveAspectRatio", "none");
+      if (valores.length < 2) return s;
+      const max = Math.max(...valores, 1);
+      const d = valores.map((v, i) => `${i ? "L" : "M"}${(i * 200 / (valores.length - 1)).toFixed(1)},${(36 - (v / max) * 32).toFixed(1)}`).join("");
+      s.innerHTML = `<path d="${d}L200,38L0,38Z" fill="${color}" fill-opacity=".12"/><path d="${d}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+      return s;
+    }
+    const p95 = (a) => { if (!a?.length) return null; const o = a.slice().sort((x, y) => x - y); return o[Math.min(o.length - 1, Math.floor(o.length * 0.95))]; };
+
+    async function medir(url, auth) {
+      const t0 = performance.now();
+      try {
+        if (auth) { await kc.updateToken(30).catch(() => {}); }
+        const r = await fetch(url, { headers: auth ? { Authorization: "Bearer " + kc.token } : {} });
+        const ms = Math.round(performance.now() - t0);
+        const rid = r.headers.get("X-Request-Id") || "—";
+        S.trazas.unshift({ fecha: new Date(), metodo: "GET", ruta: url.split("?")[0], status: r.status, ms, rid });
+        S.trazas.length = Math.min(S.trazas.length, 40);
+        return { ok: r.ok, ms, data: await r.json().catch(() => ({})), rid };
+      } catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), data: {}, error: e.message }; }
+    }
+    const historial = { gateway: [], transferencias: [], auditoria: [], notificaciones: [], cuentas: [] };
+    async function vistaOperaciones() {
+      const v = $("vista");
+      const tarjetasSvc = h("section", { class: "grid-4" });
+      const arq = h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h2", { text: "Recorrido de una transferencia" }), h("span", { class: "small muted", text: "OpenShift · nubebank-dev" })),
+        h("div", { class: "arq" }, ...[["Navegador", "user"], ["Gateway (nginx)", "gate"], ["Transferencias", "server"], ["Cuentas · PostgreSQL", "db"], ["Outbox → Kafka", "stream"], ["Auditoría · Notificaciones", "shield"]]
+          .flatMap(([t, ic], i) => [i ? icono("arrow") : null, h("span", { class: "n", style: "display:inline-flex;align-items:center;gap:6px" }, icono(ic), t)])),
+        h("p", { class: "small muted", style: "margin-top:12px", text: "Cada petición lleva un X-Request-Id que se registra en todos los servicios; los eventos se publican desde una outbox transaccional (sin pérdidas aunque Kafka esté caído)." }));
+      const eventos = h("div", { class: "card" }), notifs = h("div", { class: "card" }), trazas = h("div", { class: "card" });
+      v.replaceChildren(tarjetasSvc, arq, h("section", { class: "grid-3" }, eventos, notifs, trazas));
+
+      const tarjetaSvc = (nombre, ic, sub, ok, metricas, hist, estadoTxt) => h("div", { class: "card svc" },
+        h("div", { class: "cab" }, h("div", { class: "ic" }, icono(ic)),
+          h("div", { class: "nom" }, h("b", { text: nombre }), pill(ok === null ? "WARN" : ok ? "UP" : "DOWN", estadoTxt || (ok === null ? "Degradado" : ok ? "Operativo" : "Caído"))),
+          h("div", { class: "sub", title: sub, text: sub })),
+        h("div", { class: "met" }, metricas.map(([l, val]) => h("div", {}, l, h("b", { text: String(val) })))),
+        sparkline(hist, ok === false ? "#d24343" : "#13b5a6"),
+        h("div", { class: "small muted", text: `Latencia p95 ${p95(hist) ?? "—"} ms · desde tu navegador` }));
+
+      async function refrescar() {
+        const [gw, tr, au, no, res, lista, cu] = await Promise.all([
+          medir("/gateway/salud"), medir("/api/transferencias/info"), medir("/api/auditoria/info"), medir("/api/notificaciones/info"),
+          medir("/api/auditoria/resumen", true), medir("/api/notificaciones", true), medir("/api/cuentas?clienteId=__sonda__", true)]);
+        if (rutaActual !== "operaciones") return;
+        for (const [k, r] of [["gateway", gw], ["transferencias", tr], ["auditoria", au], ["notificaciones", no], ["cuentas", cu]]) { historial[k].push(r.ms); if (historial[k].length > 30) historial[k].shift(); }
+        const k = tr.data.kafka || {};
+        const outbox = k.eventosEnOutbox;
+        tarjetasSvc.replaceChildren(
+          tarjetaSvc("API Gateway", "gate", "nginx · rate limit 10 r/s", gw.ok, [["Estado", gw.ok ? "OK" : "Sin respuesta"], ["Latencia", gw.ms + " ms"]], historial.gateway),
+          tarjetaSvc("Transferencias", "server", tr.ok ? `v${tr.data.version} · ${tr.data.pod}` : "sin datos", !tr.ok ? false : (k.conectado && !(outbox > 50)) ? true : null,
+            [["Kafka", k.conectado ? "Conectado" : "Desconectado"], ["Outbox pendiente", outbox ?? "—"]], historial.transferencias, tr.ok && !k.conectado ? "Sin Kafka" : null),
+          tarjetaSvc("Cuentas", "db", "PostgreSQL · saldos y movimientos", cu.ok, [["API", cu.ok ? "OK" : "Error"], ["Latencia", cu.ms + " ms"]], historial.cuentas),
+          tarjetaSvc("Auditoría y avisos", "shield", au.ok ? `consumidores Kafka · ${au.data.pod}` : "sin datos", au.ok && no.ok ? (au.data.conectado && no.data.conectado ? true : null) : false,
+            [["Eventos guardados", au.data.guardados ?? "—"], ["Avisos enviados", no.data.enviadas ?? "—"]], historial.auditoria));
+
+        // Eventos por estado y por partición de Kafka
+        const ORDEN = ["PENDIENTE", "DEBITADA", "COMPLETADA", "COMPENSANDO", "REVERSADA", "RECHAZADA"];
+        const porEstado = (res.data.porEstado || []).slice().sort((a, b) => ORDEN.indexOf(a.estado) - ORDEN.indexOf(b.estado)), porPart = res.data.porParticion || [];
+        const maxE = Math.max(1, ...porEstado.map((x) => x.eventos)), maxP = Math.max(1, ...porPart.map((x) => x.eventos));
+        const colorEst = { COMPLETADA: "var(--ok)", RECHAZADA: "var(--danger)", REVERSADA: "var(--warn)", COMPENSANDO: "var(--warn)" };
+        eventos.replaceChildren(h("div", { class: "card-h" }, h("h2", { text: "Eventos de negocio" }), h("span", { class: "small muted", text: "Kafka · transferencias.eventos" })),
+          h("div", { class: "barras" }, porEstado.length ? porEstado.map((x) => barra(ESTADOS_TX[x.estado] || x.estado, x.eventos / maxE, colorEst[x.estado] || "var(--brand)", `${x.eventos} ev · ${x.transferencias} tx`)) : h("div", { class: "empty", text: res.ok ? "Sin eventos" : "Auditoría no disponible" }),
+            porPart.length ? h("div", { class: "small muted", style: "margin-top:8px", text: "Distribución por partición (orden garantizado por transferencia)" }) : null,
+            porPart.map((x) => barra(`Partición ${x.particion}`, x.eventos / maxP, "#7a5cf0", `${x.eventos}`))));
+
+        const avisos = Array.isArray(lista.data) ? lista.data.slice(0, 8) : [];
+        notifs.replaceChildren(h("div", { class: "card-h" }, h("h2", { text: "Notificaciones enviadas" }), h("span", { class: "small muted", text: "push / email (simulado)" })),
+          avisos.length ? h("div", { class: "feed" }, avisos.map((a) => h("div", { class: "it" }, h("div", { class: "ic" }, icono(a.canal === "email" ? "msg" : "bell")),
+            h("div", {}, h("div", { text: a.mensaje }), h("div", { class: "small muted", text: `${a.canal} · ${a.para} · ${hora(a.fecha)}` })))))
+            : h("div", { class: "empty", text: "Sin notificaciones recientes" }));
+
+        trazas.replaceChildren(h("div", { class: "card-h" }, h("h2", { text: "Trazabilidad de tu sesión" }), h("span", { class: "small muted", text: "X-Request-Id" })),
+          S.trazas.length ? h("div", { class: "feed" }, S.trazas.slice(0, 8).map((t) => h("div", { style: "display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;padding:8px 10px;border-radius:10px;background:var(--surface-2)" },
+              h("span", { class: "pill " + (t.status < 400 ? "UP" : t.status === 422 ? "WARN" : "DOWN"), text: `${t.metodo} ${t.status}` }),
+              h("span", { class: "mono small", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap", text: t.ruta.replace("/api/", "") }),
+              h("b", { class: "num small", text: t.ms + " ms" }),
+              h("span", { class: "mono small muted", style: "grid-column:1 / -1", title: t.rid, text: "id " + t.rid }))))
+            : h("div", { class: "empty", text: "Aún no hay llamadas registradas" }));
+        $("pieInfo").textContent = tr.ok ? `Atendido por el pod ${tr.data.pod}` : "";
+      }
+      tarjetasSvc.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { class: "skel", style: "height:190px" })));
+      await refrescar();
+      temporizador = setInterval(refrescar, 5000);
     }
 
-    $("form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      $("enviar").disabled = true;
-      aviso("Procesando…", "warn");
-      try {
-        const { status, data } = await api("POST", "/api/transferencias", {
-          cuentaOrigen: $("origen").value, cuentaDestino: $("destino").value.trim(),
-          monto: $("monto").value.trim(), descripcion: $("descripcion").value.trim() || undefined,
-        }, { "Idempotency-Key": crypto.randomUUID() });
-        if (status === 422 && !data.id) throw new Error(data.error);
-        const textos = {
-          COMPLETADA: ["Transferencia realizada ✔", "ok"],
-          RECHAZADA: ["Rechazada: " + (data.motivo || ""), "err"],
-          REVERSADA: ["No se pudo abonar al destino; el dinero fue devuelto a tu cuenta", "warn"],
-        };
-        const [txt, tipo] = textos[data.estado] || ["En proceso: se completará en unos segundos", "warn"];
-        aviso(txt, tipo);
-        if (data.estado === "COMPLETADA") { $("monto").value = ""; $("descripcion").value = ""; }
-        verDetalle(data.id);
-        cargarCuentas();
-      } catch (e) { aviso(e.message, "err"); }
-      finally { $("enviar").disabled = false; }
-    });
-
-    $("origen").addEventListener("change", () => {
-      const c = cuentasPorNumero[$("origen").value];
-      $("monto").placeholder = c?.moneda === "CLP" ? "Ej: 15000" : "Ej: 150.50";
-    });
-
-    api("GET", "/api/transferencias/info").then(({ data: i }) => $("info").textContent = `${i.servicio} v${i.version} · pod ${i.pod}`).catch(() => {});
-    cargarCuentas().then(() => $("origen").dispatchEvent(new Event("change"))).catch((e) => aviso("No se pudieron cargar las cuentas: " + e.message, "err"));
-    cargarTransferencias();
-    setInterval(() => { cargarTransferencias(); cargarCuentas().catch(() => {}); }, 3000);
+    // ---------------- Arranque ----------------
+    fetch("/api/transferencias/info").then((r) => r.json()).then((i) => ($("pieInfo").textContent = `Servicio ${i.servicio} v${i.version} · pod ${i.pod}`)).catch(() => {});
+    navegar();
   </script>
 </body>
 </html>
