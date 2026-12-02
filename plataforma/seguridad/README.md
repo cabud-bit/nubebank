@@ -84,9 +84,35 @@ Cada lectura queda registrada con la identidad: `kubernetes-nubebank-dev-lector-
 - **`vault operator unseal -` no lee stdin** (toma "-" como llave): se usa `vault write sys/unseal key=-`.
 - **Licencia**: Vault es BSL 1.1 (uso interno gratis, no open source). Alternativa compatible: OpenBao.
 
+## Inventario: todos los secretos del banco (2026-12-02)
+
+| Ruta en Vault | Secret(s) que alimenta | Lo pueden leer |
+|---|---|---|
+| `dev/postgresql-cuentas` · `-transferencias` · `-auditoria` | `postgresql-*-credenciales` (nubebank-dev) | dev |
+| `dev/mongodb-clientes` | `mongodb-clientes-credenciales` (nubebank-dev) | dev |
+| `dev/oidc/svc-cuentas` · `svc-transferencias` | `oidc-svc-*` (nubebank-dev) **y** `keycloak-realm-secretos` (nubebank-iam) | dev, iam |
+| `dev/kafka/{auditoria,notificaciones,transferencias}` | `kafka-*` (nubebank-dev) **y** `kafka-*-clave` → KafkaUser (nubebank-eventos) | dev, eventos |
+| `dev/keycloak/admin` · `usuarios-prueba` | `keycloak-admin`, `keycloak-realm-secretos` (nubebank-iam) | **solo** iam |
+
+- **Una sola fuente de verdad**: los secretos que antes se COPIABAN a mano entre proyectos
+  (OIDC en servicios y Keycloak; Kafka en Strimzi y servicios) ahora salen de la MISMA ruta.
+  Antes Strimzi inventaba la contraseña de Kafka y se copiaba; ahora el KafkaUser la toma de Vault.
+- **Mínimo privilegio probado**: un ExternalSecret en nubebank-dev que pide `dev/keycloak/admin`
+  → `permission denied`, el Secret no se crea, y queda en la auditoría de Vault.
+- **Migración sin corte**: los valores se copiaron tal cual (huellas idénticas antes/después),
+  ESO adoptó los Secrets existentes y no hubo que reiniciar nada.
+
+### Lo que NO está en Vault, a propósito
+
+| Secret | Por qué |
+|---|---|
+| `almacen-s3-credenciales`, `k10-almacen-s3` (backups) | **Dependencia circular**: si se pierde el clúster (y con él Vault), hacen falta para restaurar… incluido Vault. Son credenciales de *break-glass*: se guardan fuera de la plataforma. |
+| Llaves de apertura y token raíz de Vault | Obvio: son las llaves de la propia bóveda. Fuera del repo y del clúster. |
+| Secrets de Kasten (`k10-*`, `kopia-tls-*`), de Strimzi (CA, usuarios generados), tokens de ServiceAccount | Los genera y rota la propia plataforma. |
+| KafkaUser `admin-pruebas` | Superusuario solo para la CLI de pruebas; Strimzi genera su contraseña. |
+
 ## Pendiente
 
-- Migrar el resto de Secrets (transferencias, auditoría, Mongo, Kafka, Keycloak, almacén S3).
 - Dejar de usar el token raíz: crear un usuario/rol de administración y revocarlo.
 - Banco: Vault en HA (Raft, 3–5 réplicas), TLS, auto-unseal con HSM, y *dynamic secrets*
   (Vault crea un usuario de BD por aplicación con caducidad: no hay contraseñas fijas).
