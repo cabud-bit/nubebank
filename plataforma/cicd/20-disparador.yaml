@@ -108,7 +108,12 @@ data:
         console.log(`  -> PipelineRun ${pr.metadata.name}`);
       }
       await guardar(ultimo);   // se marca como procesado solo si todo lo anterior funcionó
-    })().catch((e) => { console.error("ERROR:", e.message); process.exit(1); });
+    })().catch((e) => {
+      // "fetch failed" no dice nada: la causa real (DNS, timeout, TLS...) viene en e.cause.
+      const causa = e.cause ? ` (causa: ${e.cause.code || ""} ${e.cause.message || e.cause})` : "";
+      console.error("ERROR:", e.message + causa);
+      process.exit(1);
+    });
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -127,6 +132,9 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: 90
+      # Los jobs terminados (bien o mal) se borran a los 30 min. Sin esto, los fallidos
+      # quedan en rojo en la consola hasta que fallen otros 2, aunque el CI ya funcione.
+      ttlSecondsAfterFinished: 1800
       template:
         metadata:
           labels:
