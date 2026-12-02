@@ -16,18 +16,50 @@ ExternalSecret (en Git: solo una REFERENCIA)  ──►  Secret de Kubernetes  �
 | `00-operator-external-secrets.yaml` | Operator ESO de Red Hat (canal `stable-v1.3`) + `ExternalSecretsConfig` con la salida de red permitida SOLO hacia Vault | A mano, admin |
 | `10-vault-app.yaml` | Application de Argo CD: chart Helm de Vault **0.34.1 (Vault 2.0.4, imagen certificada UBI)** | A mano |
 | `15-vault-networkpolicy.yaml` | Solo ESO puede hablar con Vault (puerto 8200) | A mano |
-| `20-vault-configurar.sh` | Config idempotente: auditoría, KV v2 `nubebank/`, auth Kubernetes, política y rol de solo lectura | A mano (con el token raíz por stdin) |
-| `30-secretstore-nubebank-dev.yaml` | ServiceAccount `lector-vault` + `SecretStore` del proyecto | A mano |
-| `servicios/cuentas/openshift/05-secretos.yaml` | `ExternalSecret` de `postgresql-cuentas-credenciales` | **Argo CD** (está en Git) |
+| `20-vault-configurar.sh` | Config idempotente: auditoría, KV v2 `nubebank/`, auth Kubernetes, políticas y roles de lectura, usuarios `operador` y `emergencia` | A mano (token del operador por stdin) |
+| `30/31/32-secretstore-*.yaml` | ServiceAccount `lector-vault` + `SecretStore` de cada proyecto | A mano |
+| `servicios/*/openshift/05-secretos.yaml`, `iam/05`, `eventos/05` | `ExternalSecret` de cada servicio | **Argo CD** (está en Git) |
 | `herramientas/vault-abrir.ps1` | Abre Vault tras reiniciar el CRC (3 de 5 llaves) | Tú, tras cada `crc start` |
+| `herramientas/vault-token.ps1` | Token de **operador** (1 h) para administrar | Tú, cuando administres |
+| `herramientas/vault-raiz-emergencia.ps1` | Rotura de cristal: regenera un raíz (cuenta `emergencia` + 3 llaves). `-Probar` = simulacro | Solo en emergencias |
 
-## Llaves de Vault — FUERA del repositorio
+## Credenciales de Vault — FUERA del repositorio (`C:\Users\carlos\Claude\Openshift\secretos\`)
 
-`C:\Users\carlos\Claude\Openshift\secretos\vault-llaves.json` (5 llaves Shamir, umbral 3,
-y el token raíz). **Nunca a Git.** En un banco cada llave la guarda una persona distinta,
-o se usa *auto-unseal* con un HSM/KMS y no existen llaves en ningún PC.
+| Archivo | Qué es | En un banco |
+|---|---|---|
+| `vault-llaves.json` | 5 llaves Shamir (umbral 3). El token raíz que traía está **REVOCADO** | Cada llave la custodia una persona distinta, o *auto-unseal* con HSM/KMS |
+| `vault-operador.json` | Usuario `operador`: administración diaria (tokens de 1 h) | Login por OIDC (Keycloak) + MFA, nominal por persona |
+| `vault-emergencia.json` | Usuario `emergencia`: SOLO puede iniciar la regeneración del raíz | Sobre cerrado en caja fuerte |
 
-Tras **cada reinicio del CRC** Vault arranca sellado:
+**Nunca a Git.**
+
+## Administración sin token raíz
+
+El token raíz lo puede TODO y no caduca: en un banco se usa una vez (instalación) y se revoca.
+
+| Quién | Puede | No puede |
+|---|---|---|
+| `operador` (política `nubebank-operador`) | Gestionar secretos `nubebank/*`, las 3 políticas de lectura, roles de Kubernetes, ver auditoría | Editar su política, `default` ni la de emergencia; crear roles que den `root`/`operador`; crear usuarios; **desactivar la auditoría** |
+| `emergencia` (política `nubebank-emergencia`) | Iniciar `generate-root` | Nada más. Sin 3 llaves no sirve |
+
+Pruebas hechas (2026-12-02), todas **denegadas** al operador: ampliar su política, crear un rol
+de Kubernetes con `root` o con su propia política, desactivar la auditoría, crear otro usuario,
+editar `default`.
+
+**Simulacro de rotura de cristal** (`vault-raiz-emergencia.ps1 -Probar`): cuenta de emergencia +
+3 llaves → token raíz nuevo con política `root` → revocado al momento → comprobado que ya no sirve.
+Solo DESPUÉS de probar la vuelta atrás se revocó el raíz original.
+
+Lecciones:
+- **Lista de permitidos, no de prohibidos.** La primera política permitía `sys/policies/acl/*`
+  salvo la suya, y dejaba editar `default`, que llevan TODOS los tokens: el operador podía
+  darse poder total. Se cambió a enumerar exactamente las 3 políticas que gestiona.
+- **Vault 2.0 ya no permite `generate-root` anónimo**: hace falta una cuenta autorizada
+  además del quórum de llaves. Por eso existe el usuario `emergencia`.
+
+## Después de cada reinicio del CRC
+
+Vault arranca sellado:
 
 ```powershell
 .\herramientas\vault-abrir.ps1
@@ -45,11 +77,17 @@ oc apply -f plataforma/seguridad/15-vault-networkpolicy.yaml
 # inicializar (guarda llaves FUERA del repo) y abrir:
 oc exec -n nubebank-vault vault-0 -- vault operator init -key-shares=5 -key-threshold=3 -format=json > ..\secretos\vault-llaves.json
 .\herramientas\vault-abrir.ps1
-# configurar (token raíz por stdin):
+# configurar con el token raíz inicial (ÚNICA vez que se usa), por stdin:
 $s = (Get-Content -Raw plataforma/seguridad/20-vault-configurar.sh) -replace "`r", ""
 (Get-Content ..\secretos\vault-llaves.json -Raw | ConvertFrom-Json).root_token | oc exec -i -n nubebank-vault vault-0 -- sh -c $s
-oc apply -f plataforma/seguridad/30-secretstore-nubebank-dev.yaml
-# cargar los valores en Vault (vault kv put -mount=nubebank dev/<nombre> - , JSON por stdin)
+# crear usuarios operador y emergencia (contraseñas aleatorias en ..\secretos\vault-*.json, por stdin):
+#   vault write auth/userpass/users/operador   password=- token_policies=nubebank-operador   token_ttl=1h  token_max_ttl=4h
+#   vault write auth/userpass/users/emergencia password=- token_policies=nubebank-emergencia token_ttl=15m token_max_ttl=15m
+# probar la vuelta atrás ANTES de revocar el raíz:
+.\herramientas\vault-raiz-emergencia.ps1 -Probar
+# revocar el raíz inicial (vault token revoke -self) y marcarlo como REVOCADO en vault-llaves.json
+oc apply -f plataforma/seguridad/30-secretstore-nubebank-dev.yaml -f plataforma/seguridad/31-secretstore-nubebank-iam.yaml -f plataforma/seguridad/32-secretstore-nubebank-eventos.yaml
+# cargar los valores en Vault como operador (vault kv put -mount=nubebank dev/<nombre> - , JSON por stdin)
 ```
 
 ## Rotación de la contraseña de la BD de cuentas (2026-12-02) — sin corte
@@ -112,7 +150,5 @@ Cada lectura queda registrada con la identidad: `kubernetes-nubebank-dev-lector-
 | KafkaUser `admin-pruebas` | Superusuario solo para la CLI de pruebas; Strimzi genera su contraseña. |
 
 ## Pendiente
-
-- Dejar de usar el token raíz: crear un usuario/rol de administración y revocarlo.
 - Banco: Vault en HA (Raft, 3–5 réplicas), TLS, auto-unseal con HSM, y *dynamic secrets*
   (Vault crea un usuario de BD por aplicación con caducidad: no hay contraseñas fijas).
