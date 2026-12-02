@@ -1,0 +1,137 @@
+# =====================================================================
+#  Fase 9 - Backup: almacén S3 donde Kasten guarda las copias
+# =====================================================================
+# Versity S3 Gateway (Apache 2.0): servidor S3 sobre un directorio (backend
+# "posix"). Admite versionado y Object Lock (copias INMUTABLES).
+# Por qué no MinIO: dejó de publicar imágenes libres (ya no está en Docker Hub).
+#
+# OJO, LIMITACIÓN DE LAB: este almacén vive DENTRO del mismo clúster que
+# respalda. Si se pierde el clúster, se pierden también las copias.
+# En un banco: S3 en OTRO sitio / otra nube, con Object Lock en modo
+# "compliance", y además una segunda copia fuera de línea (regla 3-2-1-1-0).
+# En el lab de 2 sitios (fase 11+) este almacén se moverá al sitio de DR.
+#
+# Credenciales: NO están en Git. Crear antes de aplicar (ver plataforma/backup/README.md):
+#   Secret almacen-s3-credenciales (access-key, secret-key) en nubebank-almacen
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nubebank-almacen
+  labels:
+    banco: nubebank
+    app.kubernetes.io/part-of: nubebank
+  annotations:
+    openshift.io/display-name: "NubeBank - Almacén de backups (S3)"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: almacen-s3-datos
+  namespace: nubebank-almacen
+  labels:
+    app.kubernetes.io/name: almacen-s3
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: almacen-s3
+  namespace: nubebank-almacen
+  labels:
+    app.kubernetes.io/name: almacen-s3
+    app.kubernetes.io/part-of: nubebank
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate            # el volumen es RWO: nunca dos pods a la vez
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: almacen-s3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: almacen-s3
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: versitygw
+          image: docker.io/versity/versitygw:v1.11.0
+          command: ["sh", "-c"]
+          args:
+            - mkdir -p /datos/buckets /datos/versiones && exec versitygw posix --versioning-dir /datos/versiones /datos/buckets
+          env:
+            - name: VGW_PORT
+              value: ":7070"
+            - name: ROOT_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: almacen-s3-credenciales, key: access-key } }
+            - name: ROOT_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: almacen-s3-credenciales, key: secret-key } }
+          ports:
+            - name: s3
+              containerPort: 7070
+          readinessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: s3 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: datos
+              mountPath: /datos
+      volumes:
+        - name: datos
+          persistentVolumeClaim:
+            claimName: almacen-s3-datos
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: almacen-s3
+  namespace: nubebank-almacen
+  labels:
+    app.kubernetes.io/name: almacen-s3
+spec:
+  selector:
+    app.kubernetes.io/name: almacen-s3
+  ports:
+    - name: s3
+      port: 7070
+      targetPort: s3
+---
+# Solo pueden hablar con el almacén: Kasten y los pods de backup/restauración
+# que Kasten lanza (blueprints, etiqueta nubebank.io/rol=backup) en CUALQUIER
+# proyecto: se restaura también en proyectos nuevos (simulacros, sitio DR).
+# (Primera versión permitía solo nubebank-dev -> la restauración en otro
+# proyecto se quedaba colgada esperando al S3. Lección: probar la restauración.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solo-kasten
+  namespace: nubebank-almacen
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kasten-io
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              nubebank.io/rol: backup
+      ports:
+        - port: 7070

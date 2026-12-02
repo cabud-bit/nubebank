@@ -1,0 +1,36 @@
+# =====================================================================
+#  Fase 9 - Backup: Location Profile (DÓNDE guarda Kasten las copias)
+# =====================================================================
+# Apunta al bucket "nubebank-backups" del almacén S3 (20-almacen-s3.yaml).
+# El bucket se creó con Object Lock (solo se puede activar al CREARLO):
+#   PUT /nubebank-backups  con cabecera  x-amz-bucket-object-lock-enabled: true
+#
+# protectionPeriod = INMUTABILIDAD: durante ese tiempo nadie puede borrar ni
+# modificar las copias, ni Kasten, ni un admin, ni un ransomware con
+# credenciales robadas. Kasten lo renueva solo mientras la copia esté vigente.
+# Lab: 24 h. Banco: lo que marque la norma (p. ej. 30-90 días) y modo compliance.
+#
+# Credenciales: Secret k10-almacen-s3 (tipo secrets.kanister.io/aws) en
+# kasten-io, creado a mano (ver plataforma/backup/README.md).
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Profile
+metadata:
+  name: almacen-s3
+  namespace: kasten-io
+spec:
+  type: Location
+  locationSpec:
+    type: ObjectStore
+    objectStore:
+      objectStoreType: S3
+      name: nubebank-backups
+      endpoint: http://almacen-s3.nubebank-almacen.svc:7070   # lab: HTTP interno; banco: HTTPS
+      region: us-east-1
+      protectionPeriod: 24h0m0s
+    credential:
+      secretType: AwsAccessKey
+      secret:
+        apiVersion: v1
+        kind: secret
+        name: k10-almacen-s3
+        namespace: kasten-io

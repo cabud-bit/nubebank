@@ -1,0 +1,65 @@
+# =====================================================================
+#  Fase 9 - Backup: Política (QUÉ, CUÁNDO y CUÁNTO TIEMPO)
+# =====================================================================
+# Respalda TODO el proyecto nubebank-dev: Deployments, StatefulSets, Services,
+# ConfigMaps, Secrets, NetworkPolicies, HPAs, Routes... y los datos de las
+# bases PostgreSQL vía el blueprint (50-blueprint-postgresql.yaml).
+#
+#   backup -> punto de restauración (metadatos en el catálogo de Kasten)
+#   export -> copia COMPLETA y autosuficiente en el S3 inmutable. Es la que
+#             permite restaurar aunque se pierda el clúster (o en el sitio DR).
+#
+# Retención tipo GFS (abuelo-padre-hijo): 7 diarias + 4 semanales + 12 mensuales.
+# Kasten decide solo qué copias conservar y borra las demás.
+# Banco: la retención la fija la norma (auditoría suele exigir años) -> se
+# combina con archivado en almacenamiento frío.
+#
+# RPO de esta política: hasta 24 h de datos perdidos (copia diaria). Para el
+# dinero (cuentas/transferencias) un banco exige RPO ~0: eso NO se logra con
+# backups sino con replicación continua de la BD (fase 12). Backup y DR son
+# complementarios: el backup protege contra borrados/corrupción/ransomware,
+# la replicación contra la caída de un sitio.
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Policy
+metadata:
+  name: nubebank-dev-diario
+  namespace: kasten-io
+spec:
+  comment: "NubeBank DEV: copia diaria 02:00 UTC + exportación al S3 inmutable"
+  frequency: "@daily"
+  subFrequency:
+    hours: [2]
+    minutes: [0]
+  retention:
+    daily: 7
+    weekly: 4
+    monthly: 12
+  selector:
+    matchExpressions:
+      - key: k10.kasten.io/appNamespace
+        operator: In
+        values: [nubebank-dev]
+  actions:
+    - action: backup
+      backupParameters:
+        profile:
+          name: almacen-s3
+          namespace: kasten-io
+        # CRC no admite snapshots de volumen (no existe la API VolumeSnapshotClass):
+        # sin esto Kasten aborta en el "snapshot precheck" del primer PVC.
+        # Los datos de PostgreSQL llegan por el blueprint (volcado lógico) y los
+        # StatefulSets recrean sus PVC (volumeClaimTemplates) al restaurar.
+        # Con ODF/LVMS (fase 12) se quita este filtro y se añaden los snapshots.
+        filters:
+          excludeResources:
+            - group: ""
+              version: v1
+              resource: persistentvolumeclaims
+    - action: export
+      exportParameters:
+        frequency: "@daily"
+        profile:
+          name: almacen-s3
+          namespace: kasten-io
+        exportData:
+          enabled: true

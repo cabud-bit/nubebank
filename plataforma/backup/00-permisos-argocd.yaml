@@ -1,0 +1,50 @@
+# =====================================================================
+#  Fase 9 - Backup: permisos extra para que Argo CD instale Kasten
+# =====================================================================
+# Argo CD (instancia openshift-gitops) puede crear casi todo, pero NO estos
+# recursos de clúster que trae el chart de Kasten:
+#   - SecurityContextConstraints (permisos de seguridad de los pods de Kasten)
+#   - APIService (Kasten publica sus propias APIs dentro de Kubernetes:
+#     actions.kio.kasten.io, apps.kio.kasten.io...)
+#   - MutatingWebhookConfiguration (inyecta sidecars de Kanister)
+#   - ValidatingAdmissionPolicy(+Binding) (valida sus recursos)
+# Se le dan SOLO esos tipos, no cluster-admin (mínimo privilegio).
+#
+# FUERA de Argo CD (Argo no puede darse permisos a sí mismo). Aplicar a mano
+# como admin en cada clúster, ANTES de crear la Application de Kasten:
+#   oc apply -f plataforma/backup/00-permisos-argocd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argocd-instalar-kasten
+  labels:
+    app.kubernetes.io/part-of: nubebank
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "use"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources:
+      - mutatingwebhookconfigurations
+      - validatingwebhookconfigurations
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argocd-instalar-kasten
+  labels:
+    app.kubernetes.io/part-of: nubebank
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argocd-instalar-kasten
+subjects:
+  - kind: ServiceAccount
+    name: openshift-gitops-argocd-application-controller
+    namespace: openshift-gitops

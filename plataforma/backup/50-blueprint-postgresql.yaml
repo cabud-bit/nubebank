@@ -1,0 +1,161 @@
+# =====================================================================
+#  Fase 9 - Backup: Blueprint de PostgreSQL (CÓMO respaldar una base de datos)
+# =====================================================================
+# Kasten sabe copiar manifiestos, pero una base de datos no se respalda
+# copiando sus archivos mientras escribe: la copia saldría inconsistente.
+# Un "Blueprint" (Kanister) le enseña a Kasten el procedimiento correcto:
+#   backup  -> pg_dump (instantánea CONSISTENTE de la BD) | gzip | kando -> S3
+#   restore -> kando <- S3 | gunzip | psql (en la BD recién recreada)
+#   delete  -> borra el volcado del S3 cuando la copia caduca
+#
+# Además: el almacenamiento de CRC no admite snapshots de volumen, así que el
+# volcado lógico es la ÚNICA forma de respaldar los datos aquí. En un clúster
+# con ODF/LVMS se combinan: snapshot (rápido) + volcado lógico (portable).
+#
+# Un solo blueprint sirve para las 3 bases (cuentas, transferencias, auditoría)
+# porque todas siguen la misma convención:
+#   StatefulSet <nombre>, Service <nombre>, Secret <nombre>-credenciales
+#   con las claves database-user / database-password / database-name.
+# El BlueprintBinding lo asocia AUTOMÁTICAMENTE a todo StatefulSet con la
+# etiqueta app.openshift.io/runtime=postgresql (una BD nueva queda cubierta sola).
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: postgresql-logico
+  namespace: kasten-io
+actions:
+  backup:
+    outputArtifacts:
+      volcado:
+        keyValue:
+          ruta: "{{ .Phases.volcar.Output.ruta }}"
+    phases:
+      - func: KubeTask
+        name: volcar
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/herramientas-backup-postgresql:15
+          podLabels:
+            nubebank.io/rol: backup            # lo usa la NetworkPolicy de abajo
+          # La contraseña entra por secretKeyRef: NO queda escrita en el pod.
+          podOverride:
+            containers:
+              - name: container
+                env:
+                  - name: PGUSER
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-user } }
+                  - name: PGPASSWORD
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-password } }
+                  - name: PGDATABASE
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-name } }
+          command:
+            - bash
+            - -o
+            - errexit
+            - -o
+            - pipefail
+            - -c
+            - |
+              export PGHOST="{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"
+              RUTA="postgresql/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}/{{ toDate "2006-01-02T15:04:05.999999999Z07:00" .Time | date "2006-01-02T15-04-05" }}.sql.gz"
+              echo "Volcando $PGDATABASE de $PGHOST -> $RUTA"
+              # --clean --if-exists: el volcado borra y recrea las tablas al restaurar.
+              # --no-owner/--no-privileges: restaurable con el usuario de la app.
+              pg_dump --clean --if-exists --no-owner --no-privileges \
+                | gzip \
+                | kando location push --profile '{{ toJson .Profile }}' --path "$RUTA" -
+              kando output ruta "$RUTA"
+  restore:
+    inputArtifactNames: [volcado]
+    phases:
+      - func: KubeTask
+        name: restaurar
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/herramientas-backup-postgresql:15
+          podLabels:
+            nubebank.io/rol: backup
+          podOverride:
+            containers:
+              - name: container
+                env:
+                  - name: PGUSER
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-user } }
+                  - name: PGPASSWORD
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-password } }
+                  - name: PGDATABASE
+                    valueFrom: { secretKeyRef: { name: "{{ .StatefulSet.Name }}-credenciales", key: database-name } }
+          command:
+            - bash
+            - -o
+            - errexit
+            - -o
+            - pipefail
+            - -c
+            - |
+              export PGHOST="{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"
+              # Esperar a que la BD recién restaurada acepte conexiones.
+              for i in $(seq 1 60); do pg_isready -q && break; sleep 5; done
+              echo "Restaurando {{ .ArtifactsIn.volcado.KeyValue.ruta }} en $PGDATABASE"
+              kando location pull --profile '{{ toJson .Profile }}' --path '{{ .ArtifactsIn.volcado.KeyValue.ruta }}' - \
+                | gunzip \
+                | psql -v ON_ERROR_STOP=1 --quiet --single-transaction
+              echo "Restauración completada"
+  delete:
+    inputArtifactNames: [volcado]
+    phases:
+      - func: KubeTask
+        name: borrar
+        args:
+          namespace: kasten-io
+          image: gcr.io/kasten-images/kanister-tools:9.0.11
+          command:
+            - bash
+            - -o
+            - errexit
+            - -c
+            - kando location delete --profile '{{ toJson .Profile }}' --path '{{ .ArtifactsIn.volcado.KeyValue.ruta }}'
+---
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: BlueprintBinding
+metadata:
+  name: postgresql-logico
+  namespace: kasten-io
+spec:
+  blueprintRef:
+    name: postgresql-logico
+    namespace: kasten-io
+  resources:
+    matchAll:
+      - type:
+          operator: In
+          values:
+            - group: apps
+              resource: statefulsets
+      - labels:
+          key: app.openshift.io/runtime
+          operator: In
+          values: [postgresql]
+---
+# nubebank-dev deniega todo el tráfico entrante por defecto (fase 4). Los pods
+# temporales de backup (etiqueta nubebank.io/rol=backup) necesitan llegar a
+# PostgreSQL. Solo a PostgreSQL y solo al puerto 5432.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-backup-a-postgresql
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [postgresql-cuentas, postgresql-transferencias, postgresql-auditoria]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              nubebank.io/rol: backup
+      ports:
+        - port: 5432

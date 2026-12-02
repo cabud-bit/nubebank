@@ -1,0 +1,57 @@
+# =====================================================================
+#  Fase 9 - Backup: imagen con las herramientas para respaldar PostgreSQL
+# =====================================================================
+# Los blueprints de Kasten (Kanister) ejecutan un pod temporal que hace el
+# volcado lógico (pg_dump) y lo sube al almacén S3 con "kando".
+#
+# Decisión: la imagen se construye A PARTIR DE LA MISMA imagen del servidor
+# (rhel9/postgresql-15) + el binario kando de Kasten. Así pg_dump/psql son
+# EXACTAMENTE la versión del motor: un volcado hecho con un cliente de otra
+# versión puede no restaurarse limpio, y un backup que no restaura no existe.
+#
+# Al actualizar Kasten (targetRevision en 10-kasten-app.yaml) actualizar
+# también la etiqueta de kanister-tools aquí y relanzar el build:
+#   oc start-build herramientas-backup-postgresql -n nubebank-dev --follow
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: herramientas-backup-postgresql
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/name: herramientas-backup-postgresql
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: herramientas-backup-postgresql
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/name: herramientas-backup-postgresql
+    app.kubernetes.io/part-of: nubebank
+spec:
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  runPolicy: Serial
+  source:
+    type: Dockerfile
+    dockerfile: |
+      FROM gcr.io/kasten-images/kanister-tools:9.0.11 AS kanister
+      # Mismo digest que los StatefulSets postgresql-* (servicios/*/openshift/10-*.yaml)
+      FROM registry.redhat.io/rhel9/postgresql-15@sha256:5ce0cfc510cf65442c21c7b8cd36e8f169536cd50d0c6e1010a8d9bb8bf13ab3
+      COPY --from=kanister /usr/local/bin/kando /usr/local/bin/kando
+      # Sin servidor: esta imagen solo ejecuta pg_dump / psql / kando.
+      ENTRYPOINT []
+      CMD ["sleep", "infinity"]
+  strategy:
+    type: Docker
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: herramientas-backup-postgresql:15
+  triggers:
+    - type: ConfigChange
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }

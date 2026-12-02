@@ -1,0 +1,87 @@
+# =====================================================================
+#  Fase 9 - Backup: Veeam Kasten instalado por Argo CD desde su chart Helm
+# =====================================================================
+# Kasten respalda APLICACIONES completas (manifiestos + configuración + datos)
+# y las restaura en el mismo u otro clúster (base del DR de fases futuras).
+#
+# Por qué Helm vía Argo CD y no el operator: el operator de Kasten se publica
+# en el catálogo "Red Hat Marketplace", que CRC no trae. Argo CD sabe renderizar
+# charts de Helm: así Kasten queda en Git como el resto del banco y se instala
+# IGUAL en el sitio principal y en el de DR (portabilidad).
+#
+# Versión fijada (no "latest"): en un banco se instala una versión concreta,
+# probada, y se actualiza a propósito con un commit.
+#
+# EULA: NO se acepta aquí. La acepta una persona en el panel la primera vez.
+#
+# Aplicar a mano (como aplicaciones.yaml), después de 00-permisos-argocd.yaml:
+#   oc apply -f plataforma/backup/10-kasten-app.yaml
+# Panel: https://k10-route-kasten-io.apps-crc.testing/k10/
+# Entrar con token:  oc create token k10-k10 -n kasten-io --duration=8h
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kasten
+  namespace: openshift-gitops
+  labels:
+    app.kubernetes.io/part-of: nubebank
+spec:
+  project: default
+  source:
+    repoURL: https://charts.kasten.io/
+    chart: k10
+    targetRevision: 9.0.11
+    helm:
+      releaseName: k10
+      valuesObject:
+        clusterName: nubebank-principal   # en el sitio DR: nubebank-dr
+        scc:
+          create: true                    # OpenShift: SCC propia para sus pods
+        route:
+          enabled: true
+          tls:
+            enabled: true                 # solo HTTPS (redirige HTTP)
+        auth:
+          tokenAuth:
+            enabled: true                 # lab: login con token de ServiceAccount.
+                                          # Banco: OIDC contra Keycloak / OpenShift OAuth.
+        prometheus:
+          server:
+            enabled: false                # ahorra ~1 GB de RAM en CRC; las métricas
+                                          # se pueden enviar al monitoreo del clúster.
+        global:
+          persistence:
+            size: 5Gi                     # catálogo, jobs y logs de Kasten (20Gi por defecto)
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kasten-io
+  # El chart genera certificados ALEATORIOS (genCA) cada vez que se renderiza.
+  # Sin esto Argo vería siempre "diferencias" y, con selfHeal, los regeneraría
+  # en cada sincronización rompiendo el TLS interno de Kasten. Se ignoran
+  # tras crearlos (RespectIgnoreDifferences hace que tampoco los sobrescriba).
+  ignoreDifferences:
+    - kind: Secret
+      name: kopia-tls-cert
+      namespace: kasten-io
+      jsonPointers: [/data]
+    - kind: Secret
+      name: kopia-tls-key
+      namespace: kasten-io
+      jsonPointers: [/data]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+    managedNamespaceMetadata:
+      labels:
+        argocd.argoproj.io/managed-by: openshift-gitops   # el operator GitOps da permisos a Argo aquí
+        app.kubernetes.io/part-of: nubebank
+    retry:
+      limit: 5
+      backoff:
+        duration: 20s
+        factor: 2
+        maxDuration: 5m
