@@ -1,0 +1,162 @@
+# =====================================================================
+#  Fase 9 - Backup: Blueprint de MongoDB (base de datos de Clientes)
+# =====================================================================
+#   backup  -> mongodump --archive --gzip | kando -> S3  + Object Lock 21 días
+#   restore -> kando <- S3 | mongorestore --drop (en la BD recién recreada)
+#   delete  -> borra el volcado del S3 cuando la copia caduca
+#
+# Convención: Deployment <nombre>, Service <nombre> (puerto 27017),
+# Secret <nombre>-credenciales con username / password (usuario root, authSource=admin).
+#
+# Consistencia: mongod es una sola instancia (sin replica set), así que no se
+# puede usar --oplog para una foto exacta "a un instante". Con carga baja
+# basta; en un banco: replica set + mongodump --oplog (o snapshot del volumen).
+#
+# Seguridad: la contraseña NO se escribe en disco ni va en la línea de
+# comandos: se pasa a mongodump/mongorestore como fichero virtual <(...)
+# (--config), que solo existe en memoria mientras dura el proceso.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: mongodb-logico
+  namespace: kasten-io
+actions:
+  backup:
+    outputArtifacts:
+      volcado:
+        keyValue:
+          ruta: "{{ .Phases.volcar.Output.ruta }}"
+    phases:
+      - func: KubeTask
+        name: volcar
+        args:
+          namespace: "{{ .Deployment.Namespace }}"
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/herramientas-backup-mongodb:7.0
+          podLabels:
+            nubebank.io/rol: backup
+          podOverride:
+            containers:
+              - name: container
+                # La etiqueta se reutiliza al reconstruir: sin esto el nodo usaría la copia en caché.
+                imagePullPolicy: Always
+                env:
+                  - name: MONGO_USUARIO
+                    valueFrom: { secretKeyRef: { name: "{{ .Deployment.Name }}-credenciales", key: username } }
+                  - name: MONGO_CLAVE
+                    valueFrom: { secretKeyRef: { name: "{{ .Deployment.Name }}-credenciales", key: password } }
+          command:
+            - bash
+            - -o
+            - errexit
+            - -o
+            - pipefail
+            - -c
+            - |
+              HOST="{{ .Deployment.Name }}.{{ .Deployment.Namespace }}.svc:27017"
+              RUTA="mongodb/{{ .Deployment.Namespace }}/{{ .Deployment.Name }}/{{ toDate "2006-01-02T15:04:05.999999999Z07:00" .Time | date "2006-01-02T15-04-05" }}.archive.gz"
+              # URI con usuario/clave escapados, entregada como fichero virtual.
+              uri() { python3 -c 'import os, urllib.parse as u; q = lambda v: u.quote(os.environ[v], safe=""); print("uri: mongodb://%s:%s@%s/?authSource=admin" % (q("MONGO_USUARIO"), q("MONGO_CLAVE"), os.environ["HOST"]))'; }
+              export HOST
+              echo "Volcando MongoDB de $HOST -> $RUTA"
+              mongodump --quiet --config=<(uri) --archive --gzip \
+                | kando location push --profile '{{ toJson .Profile }}' --path "$RUTA" -
+
+              # Inmutabilidad: Object Lock COMPLIANCE 21 días; si falla, falla el backup.
+              export PERFIL='{{ toJson .Profile }}'
+              bloquear-volcado "$RUTA" 21
+
+              kando output ruta "$RUTA"
+  restore:
+    inputArtifactNames: [volcado]
+    phases:
+      - func: KubeTask
+        name: restaurar
+        args:
+          namespace: "{{ .Deployment.Namespace }}"
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/herramientas-backup-mongodb:7.0
+          podLabels:
+            nubebank.io/rol: backup
+          podOverride:
+            containers:
+              - name: container
+                # La etiqueta se reutiliza al reconstruir: sin esto el nodo usaría la copia en caché.
+                imagePullPolicy: Always
+                env:
+                  - name: MONGO_USUARIO
+                    valueFrom: { secretKeyRef: { name: "{{ .Deployment.Name }}-credenciales", key: username } }
+                  - name: MONGO_CLAVE
+                    valueFrom: { secretKeyRef: { name: "{{ .Deployment.Name }}-credenciales", key: password } }
+          command:
+            - bash
+            - -o
+            - errexit
+            - -o
+            - pipefail
+            - -c
+            - |
+              export HOST="{{ .Deployment.Name }}.{{ .Deployment.Namespace }}.svc:27017"
+              uri() { python3 -c 'import os, urllib.parse as u; q = lambda v: u.quote(os.environ[v], safe=""); print("uri: mongodb://%s:%s@%s/?authSource=admin" % (q("MONGO_USUARIO"), q("MONGO_CLAVE"), os.environ["HOST"]))'; }
+              # Esperar a que la BD recién restaurada acepte conexiones.
+              for i in $(seq 1 60); do (exec 3<>"/dev/tcp/${HOST%:*}/27017") 2>/dev/null && break; sleep 5; done
+              echo "Restaurando {{ .ArtifactsIn.volcado.KeyValue.ruta }} en $HOST"
+              # --drop: reemplaza las colecciones. admin.* y config.* NO se restauran:
+              # los usuarios los crea el propio Deployment desde su Secret.
+              kando location pull --profile '{{ toJson .Profile }}' --path '{{ .ArtifactsIn.volcado.KeyValue.ruta }}' - \
+                | mongorestore --quiet --config=<(uri) --archive --gzip --drop \
+                    --nsExclude='admin.*' --nsExclude='config.*'
+              echo "Restauración completada"
+  delete:
+    inputArtifactNames: [volcado]
+    phases:
+      - func: KubeTask
+        name: borrar
+        args:
+          namespace: kasten-io
+          image: gcr.io/kasten-images/kanister-tools:9.0.11
+          command:
+            - bash
+            - -o
+            - errexit
+            - -c
+            - kando location delete --profile '{{ toJson .Profile }}' --path '{{ .ArtifactsIn.volcado.KeyValue.ruta }}'
+---
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: BlueprintBinding
+metadata:
+  name: mongodb-logico
+  namespace: kasten-io
+spec:
+  blueprintRef:
+    name: mongodb-logico
+    namespace: kasten-io
+  resources:
+    matchAll:
+      - type:
+          operator: In
+          values:
+            - group: apps
+              resource: deployments
+      - labels:
+          key: app.kubernetes.io/name
+          operator: In
+          values: [mongodb-clientes]
+---
+# Los pods temporales de backup (nubebank.io/rol=backup) necesitan llegar a
+# MongoDB (nubebank-dev deniega todo el tráfico entrante por defecto).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-backup-a-mongodb
+  namespace: nubebank-dev
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mongodb-clientes
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              nubebank.io/rol: backup
+      ports:
+        - port: 27017

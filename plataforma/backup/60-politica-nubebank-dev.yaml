@@ -3,7 +3,7 @@
 # =====================================================================
 # Respalda TODO el proyecto nubebank-dev: Deployments, StatefulSets, Services,
 # ConfigMaps, Secrets, NetworkPolicies, HPAs, Routes... y los datos de las
-# bases PostgreSQL vía el blueprint (50-blueprint-postgresql.yaml).
+# bases vía blueprints: PostgreSQL (50-*) y MongoDB (55-*), volcados inmutables.
 #
 #   backup -> punto de restauración (metadatos en el catálogo de Kasten)
 #   export -> copia COMPLETA y autosuficiente en el S3 inmutable. Es la que
@@ -47,8 +47,9 @@ spec:
           namespace: kasten-io
         # CRC no admite snapshots de volumen (no existe la API VolumeSnapshotClass):
         # sin esto Kasten aborta en el "snapshot precheck" del primer PVC.
-        # Los datos de PostgreSQL llegan por el blueprint (volcado lógico) y los
-        # StatefulSets recrean sus PVC (volumeClaimTemplates) al restaurar.
+        # Los datos llegan por los blueprints (volcado lógico). Al restaurar, los
+        # StatefulSets recrean sus PVC (volumeClaimTemplates); el PVC de MongoDB
+        # (Deployment) hay que crearlo antes (lo hace Argo CD desde Git).
         # Con ODF/LVMS (fase 12) se quita este filtro y se añaden los snapshots.
         filters:
           excludeResources:

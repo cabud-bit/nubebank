@@ -1,0 +1,62 @@
+# =====================================================================
+#  Fase 9 - Backup: imagen con las herramientas para respaldar MongoDB
+# =====================================================================
+# Igual que la de PostgreSQL: se construye A PARTIR DE LA MISMA imagen del
+# servidor (mongo 7.0, mismo digest que el Deployment mongodb-clientes), así
+# mongodump/mongorestore son de la versión exacta del motor.
+# Se añaden: kando (subir/bajar del S3) y python3 (script de inmutabilidad,
+# la imagen oficial de mongo no lo trae).
+#
+# Al actualizar mongo o Kasten, cambiar aquí el digest/etiqueta y relanzar:
+#   oc start-build herramientas-backup-mongodb -n nubebank-dev --follow
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: herramientas-backup-mongodb
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/name: herramientas-backup-mongodb
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: herramientas-backup-mongodb
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/name: herramientas-backup-mongodb
+    app.kubernetes.io/part-of: nubebank
+spec:
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  runPolicy: Serial
+  source:
+    type: Dockerfile
+    configMaps:
+      - configMap:
+          name: bloqueo-s3          # 25-script-bloqueo.yaml
+    dockerfile: |
+      FROM gcr.io/kasten-images/kanister-tools:9.0.11 AS kanister
+      # Mismo digest que el Deployment mongodb-clientes (servicios/clientes/openshift/10-mongodb-clientes.yaml)
+      FROM docker.io/library/mongo@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
+      RUN apt-get update \
+       && apt-get install -y --no-install-recommends python3 \
+       # (python3-minimal NO sirve: no trae hmac, que necesita la firma SigV4)
+       && rm -rf /var/lib/apt/lists/*
+      COPY --from=kanister /usr/local/bin/kando /usr/local/bin/kando
+      COPY --chmod=755 bloquear-volcado /usr/local/bin/bloquear-volcado
+      # Sin servidor: solo mongodump / mongorestore / kando / bloquear-volcado.
+      ENTRYPOINT []
+      CMD ["sleep", "infinity"]
+  strategy:
+    type: Docker
+    dockerStrategy: {}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: herramientas-backup-mongodb:7.0
+  triggers:
+    - type: ConfigChange
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }

@@ -1,0 +1,100 @@
+# =====================================================================
+#  Fase 9 - Backup: script compartido que vuelve INMUTABLE un volcado
+# =====================================================================
+# kando sube los volcados al S3 SIN retención. Este script les pone Object
+# Lock (modo COMPLIANCE) y lo VERIFICA; si no puede, termina con error y el
+# blueprint hace fallar el backup (fallo cerrado).
+#
+# Una sola copia del código para todos los motores (PostgreSQL, MongoDB...):
+# los BuildConfigs de las imágenes de herramientas lo copian a
+#   /usr/local/bin/bloquear-volcado
+# Al cambiar este script hay que reconstruir esas imágenes:
+#   oc start-build herramientas-backup-postgresql -n nubebank-dev
+#   oc start-build herramientas-backup-mongodb -n nubebank-dev
+#
+# Uso en un blueprint:
+#   export PERFIL='{{ toJson .Profile }}'
+#   bloquear-volcado "$RUTA" 21
+#
+# Por qué Python y no curl: el curl de RHEL 9 (7.76) no envía la cabecera
+# x-amz-content-sha256 y firma mal las peticiones "?retention". La firma
+# AWS SigV4 se hace aquí con la librería estándar (hmac/hashlib).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bloqueo-s3
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/part-of: nubebank
+data:
+  bloquear-volcado: |
+    #!/usr/bin/env python3
+    """Pone Object Lock COMPLIANCE a un volcado subido con kando y lo verifica.
+
+    Entrada: $PERFIL = JSON del perfil de Kasten ({{ toJson .Profile }})
+             argv[1] = ruta del volcado (la misma que se pasó a kando --path)
+             argv[2] = días de inmutabilidad
+    """
+    import base64, datetime, hashlib, hmac, json, os, sys, urllib.error, urllib.parse, urllib.request
+
+    # Las claves del JSON pueden venir como "Location" o "location" según la
+    # versión de Kanister: se normalizan a minúsculas.
+    def minus(o):
+        return {k.lower(): minus(v) for k, v in o.items()} if isinstance(o, dict) else o
+
+    perfil = minus(json.loads(os.environ["PERFIL"]))
+    ruta, dias = sys.argv[1], int(sys.argv[2])
+    loc, cred = perfil["location"], perfil["credential"]
+    # Kasten pasa las credenciales como referencia al Secret (data en base64);
+    # se admite también el formato KeyPair.
+    if cred.get("keypair"):
+        ak, sk = cred["keypair"]["id"], cred["keypair"]["secret"]
+    else:
+        d = cred["secret"]["data"]
+        ak = base64.b64decode(d["aws_access_key_id"]).decode()
+        sk = base64.b64decode(d["aws_secret_access_key"]).decode()
+    region = loc.get("region") or "us-east-1"
+    prefijo = (loc.get("prefix") or "").strip("/")
+    clave = f"{prefijo}/{ruta}" if prefijo else ruta
+    ep = urllib.parse.urlparse(loc["endpoint"])
+    ruta_url = "/" + urllib.parse.quote(f'{loc["bucket"]}/{clave}', safe="/-_.~")
+
+
+    def s3(metodo, cuerpo=b""):
+        """Petición S3 '?retention' firmada con AWS SigV4."""
+        ahora = datetime.datetime.now(datetime.timezone.utc)
+        fecha, amzfecha = ahora.strftime("%Y%m%d"), ahora.strftime("%Y%m%dT%H%M%SZ")
+        sha = hashlib.sha256(cuerpo).hexdigest()
+        cab = {"host": ep.netloc, "x-amz-content-sha256": sha, "x-amz-date": amzfecha}
+        if cuerpo:
+            cab["content-md5"] = base64.b64encode(hashlib.md5(cuerpo).digest()).decode()
+            cab["content-type"] = "application/xml"
+        firmadas = ";".join(sorted(cab))
+        canonica = "\n".join([metodo, ruta_url, "retention=",
+                              "".join(f"{k}:{cab[k]}\n" for k in sorted(cab)), firmadas, sha])
+        ambito = f"{fecha}/{region}/s3/aws4_request"
+        a_firmar = "\n".join(["AWS4-HMAC-SHA256", amzfecha, ambito,
+                              hashlib.sha256(canonica.encode()).hexdigest()])
+        k = ("AWS4" + sk).encode()
+        for parte in (fecha, region, "s3", "aws4_request"):
+            k = hmac.new(k, parte.encode(), hashlib.sha256).digest()
+        firma = hmac.new(k, a_firmar.encode(), hashlib.sha256).hexdigest()
+        cab["authorization"] = (f"AWS4-HMAC-SHA256 Credential={ak}/{ambito}, "
+                                f"SignedHeaders={firmadas}, Signature={firma}")
+        req = urllib.request.Request(f"{ep.scheme}://{ep.netloc}{ruta_url}?retention",
+                                     data=cuerpo or None, method=metodo, headers=cab)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read().decode()
+        except urllib.error.HTTPError as e:
+            sys.exit(f"ERROR S3 {e.code} en {metodo} {clave}: {e.read().decode()[:300]}")
+
+
+    hasta = (datetime.datetime.now(datetime.timezone.utc)
+             + datetime.timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    s3("PUT", ('<Retention xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+               f"<Mode>COMPLIANCE</Mode><RetainUntilDate>{hasta}</RetainUntilDate></Retention>").encode())
+    # Verificar: no basta con que el PUT no falle.
+    if "<Mode>COMPLIANCE</Mode>" not in s3("GET"):
+        sys.exit(f"ERROR: {clave} NO quedó inmutable")
+    print(f"Volcado inmutable (COMPLIANCE) hasta {hasta}: {clave}")

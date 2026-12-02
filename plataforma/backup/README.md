@@ -8,9 +8,12 @@ y las restaura en el mismo clúster o en otro (base del DR de fases futuras).
 | `00-permisos-argocd.yaml` | Permisos extra para que Argo CD instale Kasten (SCC, APIService, webhooks) | A mano, admin |
 | `10-kasten-app.yaml` | Application de Argo CD: chart Helm de Kasten **9.0.11** fijado | A mano (como `gitops/aplicaciones.yaml`) |
 | `20-almacen-s3.yaml` | Almacén S3 (Versity S3 Gateway) en `nubebank-almacen` | A mano |
-| `30-herramientas-postgresql.yaml` | Imagen `pg_dump` 15 (misma que el servidor) + `kando` | A mano |
+| `25-script-bloqueo.yaml` | ConfigMap con el script compartido de inmutabilidad (`bloquear-volcado`) | A mano |
+| `30-herramientas-postgresql.yaml` | Imagen `pg_dump` 15 (misma que el servidor) + `kando` + script | A mano |
+| `35-herramientas-mongodb.yaml` | Imagen `mongodump` (mongo 7.0, mismo digest que el servidor) + `kando` + python3 + script | A mano |
 | `40-perfil-ubicacion.yaml` | Location Profile → bucket inmutable `nubebank-backups` | A mano |
 | `50-blueprint-postgresql.yaml` | Blueprint de volcado lógico + BlueprintBinding + NetworkPolicy | A mano |
+| `55-blueprint-mongodb.yaml` | Blueprint `mongodump`/`mongorestore` + BlueprintBinding + NetworkPolicy | A mano |
 | `60-politica-nubebank-dev.yaml` | Política diaria 02:00 UTC + exportación, retención 7/4/12 | A mano |
 
 > Solo `10-kasten-app.yaml` (el producto) lo gestiona Argo CD. La configuración
@@ -37,9 +40,12 @@ oc apply -f plataforma/backup/20-almacen-s3.yaml
 #    (curl --aws-sigv4 "aws:amz:us-east-1:s3" --user "$ak:$sk" -X PUT -H ... http://localhost:17070/nubebank-backups)
 
 # 4. Resto
+oc apply -f plataforma/backup/25-script-bloqueo.yaml
 oc apply -f plataforma/backup/30-herramientas-postgresql.yaml
+oc apply -f plataforma/backup/35-herramientas-mongodb.yaml
 oc apply -f plataforma/backup/40-perfil-ubicacion.yaml
 oc apply -f plataforma/backup/50-blueprint-postgresql.yaml
+oc apply -f plataforma/backup/55-blueprint-mongodb.yaml
 oc apply -f plataforma/backup/60-politica-nubebank-dev.yaml
 ```
 
@@ -82,12 +88,29 @@ oc policy add-role-to-group system:image-puller system:serviceaccounts:nubebank-
   Por eso los simulacros son obligatorios: un backup no probado no es un backup.
 - Al terminar: `oc delete project nubebank-simulacro` y quitar el rol image-puller.
 
+### MongoDB (clientes)
+
+Igual, pero Mongo es un **Deployment con un PVC independiente** (no un StatefulSet que
+crea el suyo). Como la política excluye los PVC, antes de restaurar hay que crear el PVC
+`mongodb-clientes-datos` vacío en el proyecto destino (en un DR real lo crea Argo CD
+desde Git). Restaurar deployment + service + secret de `mongodb-clientes`.
+
+| | colección `clientes.clientes` | huella md5 (EJSON ordenado por `_id`) |
+|---|---|---|
+| Producción | 7 documentos | `ca493378…` |
+| Restaurado | 7 documentos | `ca493378…` ✅ idéntico |
+
+- **RTO medido**: 24 s.
+- Tropiezos: `python3-minimal` no trae `hmac` (el bloqueo falló → el backup falló, como
+  debe); y al reconstruir una imagen con la MISMA etiqueta el nodo usaba la copia en
+  caché → los blueprints llevan `imagePullPolicy: Always`.
+
 ## Inmutabilidad: qué está protegido y qué no
 
 | Objeto en el S3 | Object Lock |
 |---|---|
 | Exportación de Kasten (repositorio Kopia: manifiestos + metadatos) | ✅ `COMPLIANCE` ~21 días (periodo + margen de mantenimiento de Kasten) |
-| Volcados SQL del blueprint (`.../postgresql/...sql.gz`) | ✅ `COMPLIANCE` 21 días, puesto por el propio blueprint |
+| Volcados del blueprint (`.../postgresql/...sql.gz`, `.../mongodb/...archive.gz`) | ✅ `COMPLIANCE` 21 días, puesto por el propio blueprint |
 
 `kando` sube los volcados SIN retención, así que el blueprint, justo después de
 subirlos, les pone Object Lock (`PUT ?retention`) y lo **verifica** (`GET ?retention`).
@@ -115,8 +138,9 @@ pruebas, no copias válidas.
 ## Limitaciones del lab (y qué haría un banco)
 
 - **Sin snapshots de volumen**: el almacenamiento de CRC no los admite. Los datos de
-  PostgreSQL se respaldan con volcado lógico (blueprint). En ODF/LVMS: snapshot + volcado.
+  PostgreSQL y MongoDB se respaldan con volcado lógico (blueprints). En ODF/LVMS: snapshot + volcado.
 - **El almacén S3 está en el mismo clúster**: si cae el clúster caen las copias. Banco:
   S3 en otro sitio, Object Lock en modo *compliance* y copia fuera de línea (3-2-1-1-0).
-- **MongoDB (clientes) aún sin blueprint**: sus manifiestos se respaldan, sus datos no.
+- **MongoDB sin replica set**: `mongodump` no puede usar `--oplog` (foto exacta a un instante).
+  Banco: replica set + `--oplog`, o snapshot del volumen.
 - **RPO 24 h**: el dinero exige RPO≈0 → replicación continua de la BD (fase 12).
