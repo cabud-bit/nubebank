@@ -85,7 +85,10 @@ spec:
       terminationGracePeriodSeconds: 60   # PostgreSQL necesita tiempo para cerrar limpio
       containers:
         - name: postgresql
-          image: registry.redhat.io/rhel9/postgresql-15:latest
+          # PostgreSQL 15.20 sobre RHEL 9.9, fijado por digest: inmutable y sin depender
+          # de registry.redhat.io si la imagen ya está en el nodo (antes :latest => Always).
+          image: registry.redhat.io/rhel9/postgresql-15@sha256:5ce0cfc510cf65442c21c7b8cd36e8f169536cd50d0c6e1010a8d9bb8bf13ab3
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5432
               name: postgresql
