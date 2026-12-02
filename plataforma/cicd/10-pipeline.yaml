@@ -69,7 +69,10 @@ spec:
         echo "== Sintaxis =="
         for f in src/*.js; do node --check "$f" && echo "  ok $f"; done
         echo "== Auditoría de seguridad de dependencias (falla con severidad alta o crítica) =="
-        npm audit --omit=dev --audit-level=high
+        # npm audit sale con código != 0 si encuentra algo: el veredicto lo da el script,
+        # que solo deja pasar avisos con una excepción vigente (riesgo aceptado y con fecha de vencimiento).
+        npm audit --omit=dev --json > /tmp/audit.json || true
+        node ../../herramientas/auditoria-dependencias.js /tmp/audit.json ../../plataforma/cicd/excepciones-auditoria.json "$(params.servicio)"
         echo "Verificación OK"
 ---
 apiVersion: tekton.dev/v1
