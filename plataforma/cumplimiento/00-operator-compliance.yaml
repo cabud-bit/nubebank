@@ -1,0 +1,42 @@
+# =====================================================================
+#  Fase 10 - Cumplimiento: Compliance Operator (soporte Red Hat)
+# =====================================================================
+# Un banco que procesa tarjetas debe cumplir PCI-DSS, y el auditor pide
+# EVIDENCIAS: "demuéstrame que el clúster está configurado como exige la norma".
+# El Compliance Operator lo comprueba solo, con perfiles oficiales (basados en
+# OpenSCAP / ComplianceAsCode):
+#   - ocp4-pci-dss       -> la plataforma (API, RBAC, auditoría, red...)
+#   - ocp4-pci-dss-node  -> cada nodo (ficheros, permisos, kubelet...)
+#   - ocp4-cis / -node   -> CIS Benchmark (buenas prácticas generales)
+# Cada regla da PASS / FAIL / MANUAL, con su severidad y, cuando se puede,
+# una REMEDIACIÓN automática (que se revisa antes de aplicarla).
+#
+# Operator de clúster: FUERA de Argo CD. Aplicar a mano como admin:
+#   oc apply -f plataforma/cumplimiento/00-operator-compliance.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-compliance
+  labels:
+    openshift.io/cluster-monitoring: "true"
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: compliance-operator
+  namespace: openshift-compliance
+spec:
+  targetNamespaces: [openshift-compliance]
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: compliance-operator
+  namespace: openshift-compliance
+spec:
+  name: compliance-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable
+  installPlanApproval: Automatic

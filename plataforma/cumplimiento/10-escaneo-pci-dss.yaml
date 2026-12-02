@@ -1,0 +1,49 @@
+# =====================================================================
+#  Fase 10 - Cumplimiento: escaneo PCI-DSS 4.0 semanal
+# =====================================================================
+# PCI-DSS 4.0 es la versión vigente (la 3.2.1 se retiró en 2024).
+#
+# ScanSetting = CÓMO y CUÁNDO se escanea:
+#   - roles [master]: en CRC el único nodo es master Y worker; escanear los
+#     dos roles duplicaría el trabajo. En un clúster real: [master, worker].
+#   - semanal (domingo 04:00 UTC, después del backup de las 02:00).
+#   - autoApplyRemediations: false -> NADA se cambia solo. En un banco cada
+#     remediación pasa por revisión y control de cambios.
+#   - resultados crudos (ARF, para el auditor) en un PVC, 3 rotaciones.
+#
+# ScanSettingBinding = QUÉ perfiles se escanean con esa configuración.
+#
+# Aplicar a mano (después del operator):
+#   oc apply -f plataforma/cumplimiento/10-escaneo-pci-dss.yaml
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSetting
+metadata:
+  name: nubebank-semanal
+  namespace: openshift-compliance
+schedule: "0 4 * * 0"
+roles: [master]
+autoApplyRemediations: false
+autoUpdateRemediations: false
+rawResultStorage:
+  size: 1Gi
+  rotation: 3
+  pvAccessModes: [ReadWriteOnce]
+scanTolerations:
+  - operator: Exists          # el nodo de CRC tiene los taints de master
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSettingBinding
+metadata:
+  name: nubebank-pci-dss
+  namespace: openshift-compliance
+profiles:
+  - apiGroup: compliance.openshift.io/v1alpha1
+    kind: Profile
+    name: ocp4-pci-dss-4-0          # plataforma
+  - apiGroup: compliance.openshift.io/v1alpha1
+    kind: Profile
+    name: ocp4-pci-dss-node-4-0     # nodos
+settingsRef:
+  apiGroup: compliance.openshift.io/v1alpha1
+  kind: ScanSetting
+  name: nubebank-semanal
