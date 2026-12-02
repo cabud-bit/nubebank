@@ -45,11 +45,16 @@ oc apply -f plataforma/backup/60-politica-nubebank-dev.yaml
 
 ## Panel
 
-`https://k10-route-kasten-io.apps-crc.testing/k10/` — entrar con token:
+`https://k10-route-kasten-io.apps-crc.testing/k10/` — entrar con el token de TU usuario
+(queda registrado quién entró; necesita ser cluster-admin o del grupo `k10:admins`):
 
 ```powershell
-oc create token k10-k10 -n kasten-io --duration=8h
+oc login -u kubeadmin https://api.crc.testing:6443
+oc whoami -t
 ```
+
+> Kasten 9 no crea una ServiceAccount única (cada servicio tiene la suya):
+> no usar `oc create token k10-k10`, esa cuenta no existe.
 
 La primera vez el panel pide **aceptar la licencia (EULA)** de Veeam: la acepta una persona.
 
