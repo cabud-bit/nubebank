@@ -1,0 +1,33 @@
+# =====================================================================
+#  Acceso a la consola de Argo CD (RBAC)
+# =====================================================================
+# La consola de Argo CD tiene permisos PROPIOS, separados del RBAC de OpenShift.
+# Ser cluster-admin en OpenShift NO te hace admin en Argo CD.
+#
+# El operador OpenShift GitOps trae por defecto, en el CR ArgoCD:
+#   defaultPolicy: ""                        -> quien no esté en una regla, no ve NADA
+#   policy: g, cluster-admins, role:admin    -> admin solo para el grupo "cluster-admins"
+#   scopes: [groups]                         -> los permisos se dan por grupo de OpenShift
+#
+# Síntoma si no existe el grupo: entras a Argo CD y la lista sale vacía
+# (las Applications existen, pero no tienes permiso para verlas).
+#
+# Solución: crear el grupo de OpenShift "cluster-admins" con los administradores.
+#   - kubeadmin entra por OAuth como "kube:admin". Los nombres con ":" deben
+#     ir codificados: "b64:" + base64("kube:admin") = b64:a3ViZTphZG1pbg==
+#   - Tras crearlo: cerrar sesión en Argo CD y volver a entrar
+#     ("Log in via OpenShift"); el grupo se lee al iniciar sesión.
+#
+# FUERA de Argo CD (a propósito): los grupos son recursos de clúster y
+# controlan el acceso al propio Argo CD. Aplicar a mano como admin en cada
+# clúster (sitio principal y sitio DR):
+#   oc apply -f plataforma/gitops/acceso-argocd.yaml
+#
+# En un banco real: grupos sincronizados desde el directorio corporativo
+# (LDAP/AD/SSO), un grupo por equipo y un AppProject por equipo con rol propio.
+apiVersion: user.openshift.io/v1
+kind: Group
+metadata:
+  name: cluster-admins
+users:
+  - b64:a3ViZTphZG1pbg==   # kube:admin (kubeadmin)
