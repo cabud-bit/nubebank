@@ -8,6 +8,7 @@ carpeta es esa evidencia.
 |---|---|
 | `00-operator-compliance.yaml` | Compliance Operator v1.10 (Red Hat), canal `stable` |
 | `10-escaneo-pci-dss.yaml` | Escaneo semanal (domingo 04:00 UTC) de los perfiles `ocp4-pci-dss-4-0` (plataforma) y `ocp4-pci-dss-node-4-0` (nodo). **Sin remediaciones automáticas**: todo cambio se revisa |
+| `20-networkpolicy-hostpath-provisioner.yaml` | NetworkPolicy para el provisionador de discos de CRC (regla de severidad alta) |
 
 ```powershell
 oc apply -f plataforma/cumplimiento/00-operator-compliance.yaml
@@ -24,7 +25,11 @@ oc annotate compliancescan ocp4-pci-dss-4-0 -n openshift-compliance compliance.o
 | | Controles | PASS | FAIL (alta / media) | MANUAL |
 |---|---|---|---|---|
 | Primer escaneo | 222 | 180 | 20 (3 / 17) | 22 |
-| Tras remediar | 222 | **183** | **17 (3 / 14)** | 22 |
+| Tras remediar | 222 | 183 | 17 (3 / 14) | 22 |
+| Tras NetworkPolicies | 222 | **184** | **16 (2 / 14)** | 22 |
+
+Los 2 FAIL de severidad alta que quedan están **justificados** (ver abajo): cifrado de
+disco (imposible en CRC) y un falso positivo verificado a mano.
 
 ## Remediado (3)
 
@@ -47,11 +52,20 @@ foreach ($n in "api-server-encryption-provider-cipher-1","audit-profile-set","oa
 }
 ```
 
-## Pendiente, con su plan (13)
+### NetworkPolicy en todos los proyectos (`configure-network-policies-namespaces`, alta) → PASS
+
+- `external-secrets-operator`: solo entra el scrape de métricas de Prometheus.
+- Proyectos de prácticas antiguos (`hola-github`, `mi-primer-app`, `mongo-demo`): **borrados**
+  (no los usaba nada del banco; se comprobó antes).
+- `hostpath-provisioner` (crea los discos en CRC): se deniega toda entrada
+  (`20-networkpolicy-hostpath-provisioner.yaml`). Habla con el kubelet por socket local.
+  Probado: el pod sigue sano y se crea y usa un PVC nuevo.
+- La regla excluye `default` y los proyectos `openshift-*` / `kube-*` (plano de control).
+
+## Pendiente, con su plan (12)
 
 | Control | Sev. | Por qué falla | Plan |
 |---|---|---|---|
-| `configure-network-policies-namespaces` | alta | Proyectos de prácticas antiguos sin NetworkPolicy (`hola-github`, `mi-primer-app`, `mongo-demo`) | Borrarlos o aislarlos (decisión del dueño). `external-secrets-operator` ya corregido |
 | `directory-access-var-log-{kube,oauth,ocp}-audit` (3) | media | Permisos de los directorios de auditoría en el nodo | Remediación automática disponible, pero es un **MachineConfig: reinicia el nodo** (en CRC = todo el clúster, y Vault queda sellado). Aplicar en una ventana de mantenimiento |
 | `ocp-allowed-registries`, `-for-import` (2) | media | Se puede descargar imágenes de cualquier registro | Lista de registros permitidos (`image.config`). También reinicia/drena el nodo → ventana de mantenimiento |
 | `audit-log-forwarding-enabled` | media | La auditoría no sale del clúster (un atacante podría borrarla) | OpenShift Logging + reenvío a un SIEM (fase de observabilidad) |

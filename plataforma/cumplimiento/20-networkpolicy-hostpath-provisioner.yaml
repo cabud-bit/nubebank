@@ -1,0 +1,22 @@
+# =====================================================================
+#  PCI-DSS: NetworkPolicy para hostpath-provisioner (componente de CRC)
+# =====================================================================
+# Regla configure-network-policies-namespaces (severidad ALTA): todo proyecto
+# que no sea del plano de control debe tener NetworkPolicy.
+#
+# hostpath-provisioner es el componente de CRC que crea los discos (PVC). Habla
+# con el kubelet por un socket local (CSI), no por la red: no necesita recibir
+# NADA por la red -> se deniega toda entrada.
+# Probado (2026-12-02): el pod sigue sano y se crea un PVC nuevo con normalidad.
+# Solo existe en CRC; en un clúster real el almacenamiento es ODF/LVMS.
+#
+# Aplicar a mano:
+#   oc apply -f plataforma/cumplimiento/20-networkpolicy-hostpath-provisioner.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-entrada
+  namespace: hostpath-provisioner
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
