@@ -51,12 +51,41 @@ con Red Hat Trusted Artifact Signer.)
 | `clientes@sha256:8b8eb103…` (pipeline con Chains) | ✅ VÁLIDA | ✅ VÁLIDA: `git+https://github.com/cabud-bit/nubebank.git` commit `45a6eab…`, imágenes base `openshift/nodejs` y `openshift/cli` |
 | `cuentas` (construida ANTES de activar Chains) | ❌ `no signatures found` | — |
 
+## Exigir la firma: `ClusterImagePolicy` (2026-12-02)
+
+`plataforma/seguridad/40-politica-imagenes-firmadas.yaml`: el **nodo (CRI-O) se niega a
+descargar** una imagen de los 5 servicios si no lleva una firma válida de nuestra clave.
+
+Pasos que se siguieron (el orden importa):
+
+1. Reconstruir y firmar los 5 servicios con el pipeline. Por el camino, el pipeline se
+   **detuvo** en 3 servicios: 2 avisos nuevos de `tar` publicados ese día. Se aceptaron
+   explícitamente (`excepciones-auditoria.json`, campo `historial`) — el control de la
+   fase 7 funcionó como debía.
+2. Verificar con cosign que **lo que corre** en los 5 servicios está firmado (commit en la procedencia).
+3. Consultar el impacto ANTES de aplicar: `machineconfiguration cluster` → cambios en
+   `/etc/containers/policy.json` y `registries.d` = **solo recargar CRI-O**. Comprobado: mismo
+   `bootID` del nodo, sin drenar.
+4. Aplicar y probar con `imagePullPolicy: Always`:
+
+| Prueba | Resultado |
+|---|---|
+| Imagen firmada de `clientes` | ✅ arranca |
+| Imagen antigua de `clientes` sin firma (sigue en el registro) | ❌ `Source image rejected: A signature was required, but no signature exists` |
+| Imágenes de herramientas de backup (fuera del alcance) | ✅ siguen funcionando |
+
+**Tropiezo instructivo**: con `matchPolicy: MatchRepoDigestOrExact` el nodo rechazó también la
+imagen FIRMADA (`Signature for identity "…/clientes" is not accepted`), aunque cosign la daba
+por buena. Chains firma con la identidad "solo repositorio" (sin etiqueta) y esa comprobación
+de CRI-O exige etiqueta o digest en la identidad. Se cambió a `MatchRepository` (el digest
+se sigue verificando contra la firma). Lección: **verificar con la misma herramienta que
+aplicará la política**, no solo con cosign; y probar con `imagePullPolicy: Always`, porque
+una imagen ya en la caché del nodo no se vuelve a verificar.
+
 ## Pendiente
 
-- **Exigir la firma al desplegar** (`ClusterImagePolicy`, disponible en este OpenShift): el
-  nodo se negaría a ejecutar imágenes de los servicios sin firma válida. Antes hay que
-  reconstruir los 5 servicios con el pipeline (hoy solo `clientes` está firmada) y
-  comprobar si aplicar la política drena el nodo (en CRC = todo el clúster).
+- **Control en la admisión** (RHACS o sigstore policy-controller): CRI-O verifica al descargar;
+  una imagen ya cacheada en el nodo no se re-verifica. La admisión rechazaría el pod antes.
 - Clave privada en un KMS/HSM (Vault transit: `signers.kms.kmsref: hashivault://...`) o
   *keyless* con Red Hat Trusted Artifact Signer, para que la privada no exista en un Secret.
 - Las imágenes de herramientas de backup (`herramientas-backup-*`) se construyen con

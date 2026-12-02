@@ -18,6 +18,7 @@ ExternalSecret (en Git: solo una REFERENCIA)  ──►  Secret de Kubernetes  �
 | `15-vault-networkpolicy.yaml` | Solo ESO puede hablar con Vault (puerto 8200) | A mano |
 | `20-vault-configurar.sh` | Config idempotente: auditoría, KV v2 `nubebank/`, auth Kubernetes, políticas y roles de lectura, usuarios `operador` y `emergencia` | A mano (token del operador por stdin) |
 | `30/31/32-secretstore-*.yaml` | ServiceAccount `lector-vault` + `SecretStore` de cada proyecto | A mano |
+| `40-politica-imagenes-firmadas.yaml` | `ClusterImagePolicy`: el nodo solo ejecuta imágenes de los 5 servicios firmadas por Tekton Chains (ver `plataforma/cicd/FIRMA-DE-IMAGENES.md`) | A mano |
 | `servicios/*/openshift/05-secretos.yaml`, `iam/05`, `eventos/05` | `ExternalSecret` de cada servicio | **Argo CD** (está en Git) |
 | `herramientas/vault-abrir.ps1` | Abre Vault tras reiniciar el CRC (3 de 5 llaves) | Tú, tras cada `crc start` |
 | `herramientas/vault-token.ps1` | Token de **operador** (1 h) para administrar | Tú, cuando administres |

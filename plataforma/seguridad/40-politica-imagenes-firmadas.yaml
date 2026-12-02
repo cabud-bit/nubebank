@@ -1,0 +1,47 @@
+# =====================================================================
+#  Fase 10 - Cadena de suministro: EXIGIR imágenes firmadas
+# =====================================================================
+# Con esta política el NODO (CRI-O) se niega a descargar una imagen de los
+# servicios del banco si no lleva una firma válida de NUESTRA clave (la de
+# Tekton Chains: plataforma/cicd/cosign.pub). Así solo corre lo que construyó
+# nuestro pipeline a partir de nuestro código.
+#
+# Alcance (scopes) = LISTA DE PERMITIDOS: solo los repositorios de los 5
+# servicios. Las imágenes de herramientas de backup (herramientas-backup-*) se
+# construyen fuera del pipeline y no están firmadas: quedan FUERA a propósito
+# (si se incluyeran, los backups dejarían de funcionar).
+#
+# Impacto al aplicarla: el MCO solo RECARGA CRI-O (nodeDisruptionPolicy:
+# policy.json y registries.d -> Reload crio.service). Sin drenar ni reiniciar.
+#
+# OJO: CRI-O verifica al DESCARGAR. Una imagen que ya está en la caché del nodo
+# no se vuelve a verificar (imagePullPolicy IfNotPresent). Banco: además, un
+# control en la ADMISIÓN (RHACS / sigstore policy-controller) que rechace el pod
+# antes de crearlo.
+#
+# Aplicar a mano (clúster):
+#   oc apply -f plataforma/seguridad/40-politica-imagenes-firmadas.yaml
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-servicios-firmados
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/clientes
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/cuentas
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/transferencias
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFTyt1TEt6bjh2NHRkekF0N0NHbkppZ011dDZONApMc1VUTkJXOW9vRWRTY0RjOW5nS011dWlLZEhVd2t6T245a0xBTkVDbU10Tks0cUpaOVpXMS9GUkZBPT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==     # base64 de plataforma/cicd/cosign.pub
+    signedIdentity:
+      # MatchRepository (no MatchRepoDigestOrExact): Chains firma con la identidad
+      # "…/nubebank-dev/<servicio>" (solo repositorio, sin etiqueta). CRI-O, con
+      # MatchRepoDigestOrExact, RECHAZA identidades que son solo un nombre
+      # ("Signature for identity … is not accepted"), aunque cosign las dé por buenas.
+      # MatchRepository acepta firmas de ESE repositorio; el digest de la imagen se
+      # sigue comprobando contra la firma, así que no se puede colar otra imagen.
+      matchPolicy: MatchRepository
