@@ -88,6 +88,14 @@ spec:
     - { name: commit-corto, type: string }
   workspaces:
     - name: fuente
+  # Fase 10: estos dos resultados le dicen a Tekton Chains QUÉ imagen se construyó.
+  # Chains la firma y genera su procedencia SLSA (ver 30-tekton-chains.yaml).
+  # Los nombres IMAGE_URL / IMAGE_DIGEST son la convención que Chains reconoce.
+  results:
+    - name: IMAGE_URL
+      description: Repositorio de la imagen construida (registro interno)
+    - name: IMAGE_DIGEST
+      description: Digest (sha256) de la imagen construida, su huella inmutable
   steps:
     # Cada Task corre en su propio pod con su propio volumen temporal (emptyDir):
     # vuelve a clonar, pero el MISMO commit que se verificó (no "main", que pudo cambiar).
@@ -113,10 +121,17 @@ spec:
         cd "repo/servicios/$(params.servicio)"
         rm -rf node_modules
         echo "== Build S2I de $(params.servicio) (commit $(params.commit-corto)) =="
-        oc start-build "$(params.servicio)" --from-dir=. --follow --wait
+        BUILD=$(oc start-build "$(params.servicio)" --from-dir=. -o name)
+        oc logs -f "$BUILD"
+        oc wait "$BUILD" --for=jsonpath='{.status.phase}'=Complete --timeout=600s
         # Etiqueta inmutable con el commit: trazabilidad y rollback ("¿qué versión corre?")
         oc tag "$(params.servicio):latest" "$(params.servicio):$(params.commit-corto)"
-        echo "Imagen: $(params.servicio):$(params.commit-corto)"
+        # Para Tekton Chains: la imagen EXACTA que produjo ESTE build (por digest, no por etiqueta)
+        DIGEST=$(oc get "$BUILD" -o jsonpath='{.status.output.to.imageDigest}')
+        [ -n "$DIGEST" ] || { echo "ERROR: el build no informó el digest de la imagen" >&2; exit 1; }
+        printf '%s' "image-registry.openshift-image-registry.svc:5000/$(context.taskRun.namespace)/$(params.servicio)" > "$(results.IMAGE_URL.path)"
+        printf '%s' "$DIGEST" > "$(results.IMAGE_DIGEST.path)"
+        echo "Imagen: $(params.servicio):$(params.commit-corto) ($DIGEST)"
 ---
 apiVersion: tekton.dev/v1
 kind: Task

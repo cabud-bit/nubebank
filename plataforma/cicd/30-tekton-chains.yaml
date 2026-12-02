@@ -1,0 +1,33 @@
+# =====================================================================
+#  Fase 10 - Cadena de suministro: Tekton Chains (firma + procedencia)
+# =====================================================================
+# Patch del TektonConfig (lo gestiona el operator de OpenShift Pipelines; no se
+# aplica con "oc apply" sino como parche):
+#   oc patch tektonconfig config --type merge --patch-file plataforma/cicd/30-tekton-chains.yaml
+#
+# Qué hace Chains: vigila los TaskRuns. Cuando uno termina y declara la imagen
+# que construyó (resultados IMAGE_URL + IMAGE_DIGEST), Chains:
+#   1. FIRMA la imagen (cosign)                    -> etiqueta sha256-<digest>.sig
+#   2. Genera la PROCEDENCIA (SLSA, formato in-toto): qué commit, qué pasos,
+#      qué imágenes base... firmada también      -> etiqueta sha256-<digest>.att
+# Ambas se guardan en el MISMO registro que la imagen (storage: oci).
+# Así se puede EXIGIR, al desplegar, que la imagen venga de NUESTRO pipeline.
+#
+# Clave de firma: generateSigningSecret -> Chains crea un par cosign en el
+# Secret openshift-pipelines/signing-secrets (cifrado en etcd con AES-GCM).
+# Banco: clave en un KMS/HSM (Vault transit: signers.kms.kmsref hashivault://...)
+# para que la privada nunca salga, o "keyless" con Red Hat Trusted Artifact Signer.
+#
+# transparency.enabled false: NO publicar en el registro de transparencia público
+# (Rekor de sigstore.dev): un banco no anuncia en Internet qué software construye.
+spec:
+  chain:
+    disabled: false
+    generateSigningSecret: true
+    artifacts.taskrun.format: in-toto
+    artifacts.taskrun.storage: oci
+    artifacts.pipelinerun.format: in-toto
+    artifacts.pipelinerun.storage: oci
+    artifacts.oci.format: simplesigning
+    artifacts.oci.storage: oci
+    transparency.enabled: false
