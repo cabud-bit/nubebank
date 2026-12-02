@@ -96,6 +96,12 @@ spec:
       description: Repositorio de la imagen construida (registro interno)
     - name: IMAGE_DIGEST
       description: Digest (sha256) de la imagen construida, su huella inmutable
+    # Y estos, el CÓDIGO del que salió: Chains los mete en la procedencia como
+    # "materials" -> responde al auditor "¿qué commit exacto corre en producción?"
+    - name: CHAINS-GIT_URL
+      description: Repositorio Git del código fuente
+    - name: CHAINS-GIT_COMMIT
+      description: Commit exacto (40 caracteres) que se construyó
   steps:
     # Cada Task corre en su propio pod con su propio volumen temporal (emptyDir):
     # vuelve a clonar, pero el MISMO commit que se verificó (no "main", que pudo cambiar).
@@ -112,6 +118,9 @@ spec:
         git fetch -q --depth 1 origin "$(params.commit)"
         git checkout -q FETCH_HEAD
         echo "Construyendo el commit $(git rev-parse HEAD)"
+        # Procedencia (Tekton Chains): el commit REAL clonado, no el parámetro recibido
+        printf '%s' "$(params.repositorio)" > "$(results.CHAINS-GIT_URL.path)"
+        git rev-parse HEAD | tr -d '\n' > "$(results.CHAINS-GIT_COMMIT.path)"
     - name: construir-imagen
       image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
       workingDir: $(workspaces.fuente.path)
