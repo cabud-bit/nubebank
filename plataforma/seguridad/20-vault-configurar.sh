@@ -12,8 +12,8 @@
 #      ver el historial y volver a una versión anterior).
 #   3. Auth Kubernetes: un pod demuestra quién es con el token de su
 #      ServiceAccount; no hay contraseñas para entrar a Vault.
-#   4. Mínimo privilegio: el rol "nubebank-dev" solo puede LEER nubebank/dev/*
-#      y solo lo usa la ServiceAccount "lector-vault" del proyecto nubebank-dev.
+#   4. Mínimo privilegio: un rol por proyecto (dev, iam, eventos), cada uno
+#      solo LEE sus rutas y solo lo usa la ServiceAccount "lector-vault" de ese proyecto.
 set -eu
 VAULT_TOKEN=$(tr -d '\r\n')       # token raíz por stdin (no queda en argumentos)
 export VAULT_TOKEN
@@ -31,21 +31,39 @@ vault write nubebank/config max_versions=10 >/dev/null     # historial: 10 versi
 vault auth list | grep -q '^kubernetes/' || vault auth enable kubernetes
 vault write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443 >/dev/null
 
-# 4. Política y rol de solo lectura para DEV
+# 4. Políticas de SOLO LECTURA por proyecto (mínimo privilegio).
+#    Todo es del entorno DEV ("dev/..."), pero cada proyecto lee solo lo suyo:
+#      nubebank-dev     -> BDs de sus servicios, clientes OIDC, usuarios Kafka
+#      nubebank-iam     -> admin de Keycloak, usuarios de prueba, clientes OIDC
+#      nubebank-eventos -> usuarios Kafka
+#    (La contraseña de admin de Keycloak NO la puede leer nubebank-dev.)
 vault policy write nubebank-dev-lectura - <<'POL'
-# Solo LEER los secretos de DEV. Nada de escribir, borrar ni listar otros entornos.
-path "nubebank/data/dev/*" {
-  capabilities = ["read"]
-}
+path "nubebank/data/dev/postgresql-*" { capabilities = ["read"] }
+path "nubebank/data/dev/mongodb-*"    { capabilities = ["read"] }
+path "nubebank/data/dev/oidc/*"       { capabilities = ["read"] }
+path "nubebank/data/dev/kafka/*"      { capabilities = ["read"] }
 POL
-vault write auth/kubernetes/role/nubebank-dev \
-  bound_service_account_names=lector-vault \
-  bound_service_account_namespaces=nubebank-dev \
-  audience=vault \
-  token_policies=nubebank-dev-lectura \
-  token_ttl=15m token_max_ttl=1h >/dev/null
+vault policy write nubebank-iam-lectura - <<'POL'
+path "nubebank/data/dev/keycloak/*"   { capabilities = ["read"] }
+path "nubebank/data/dev/oidc/*"       { capabilities = ["read"] }
+POL
+vault policy write nubebank-eventos-lectura - <<'POL'
+path "nubebank/data/dev/kafka/*"      { capabilities = ["read"] }
+POL
+
+# Un rol por proyecto: solo la ServiceAccount "lector-vault" de ESE proyecto,
+# con tokens de 15 min y audience "vault".
+for p in dev iam eventos; do
+  vault write auth/kubernetes/role/nubebank-$p \
+    bound_service_account_names=lector-vault \
+    bound_service_account_namespaces=nubebank-$p \
+    audience=vault \
+    token_policies=nubebank-$p-lectura \
+    token_ttl=15m token_max_ttl=1h >/dev/null
+done
 
 echo "Vault configurado:"
 vault audit list
 vault secrets list | grep '^nubebank/'
-vault read -format=json auth/kubernetes/role/nubebank-dev | grep -E '"(bound_service_account_names|bound_service_account_namespaces|token_policies|audience)"' -A1 | grep -v '^--'
+vault list auth/kubernetes/role
+for p in dev iam eventos; do echo "--- nubebank-$p-lectura"; vault policy read nubebank-$p-lectura; done

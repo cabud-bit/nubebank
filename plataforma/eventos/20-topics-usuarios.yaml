@@ -36,6 +36,10 @@ metadata:
 spec:
   authentication:
     type: scram-sha-512
+    # Contraseña desde Vault (dev/kafka/transferencias) vía ESO: plataforma/eventos/05-secretos.yaml
+    password:
+      valueFrom:
+        secretKeyRef: { name: kafka-transferencias-clave, key: password }
   authorization:
     type: simple
     acls:
@@ -55,6 +59,10 @@ metadata:
 spec:
   authentication:
     type: scram-sha-512
+    # Contraseña desde Vault (dev/kafka/auditoria) vía ESO: plataforma/eventos/05-secretos.yaml
+    password:
+      valueFrom:
+        secretKeyRef: { name: kafka-auditoria-clave, key: password }
   authorization:
     type: simple
     acls:
@@ -73,6 +81,10 @@ metadata:
 spec:
   authentication:
     type: scram-sha-512
+    # Contraseña desde Vault (dev/kafka/notificaciones) vía ESO: plataforma/eventos/05-secretos.yaml
+    password:
+      valueFrom:
+        secretKeyRef: { name: kafka-notificaciones-clave, key: password }
   authorization:
     type: simple
     acls:

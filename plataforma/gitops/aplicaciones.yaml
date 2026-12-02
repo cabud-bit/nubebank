@@ -79,7 +79,7 @@ spec:
     path: plataforma
     directory:
       recurse: true
-      include: "{iam/keycloak.yaml,eventos/10-kafka.yaml,eventos/20-topics-usuarios.yaml}"
+      include: "{iam/keycloak.yaml,iam/05-secretos.yaml,eventos/05-secretos.yaml,eventos/10-kafka.yaml,eventos/20-topics-usuarios.yaml}"
   destination:
     server: https://kubernetes.default.svc
   syncPolicy:
