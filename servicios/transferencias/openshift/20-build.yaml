@@ -16,6 +16,11 @@ metadata:
     app.kubernetes.io/name: transferencias
     app.kubernetes.io/part-of: nubebank
 spec:
+  # Historial: OpenShift guarda 5 Builds (y sus pods) por defecto. Con 2 basta para
+  # diagnosticar el último fallo; las IMÁGENES no se borran con esto (viven en el
+  # ImageStream y las limpia el image-pruner del clúster), así que el rollback sigue intacto.
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
   source:
     type: Binary
   strategy:

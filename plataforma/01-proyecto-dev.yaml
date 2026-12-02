@@ -21,8 +21,14 @@ metadata:
     argocd.argoproj.io/managed-by: openshift-gitops   # fase 7: Argo CD puede gestionar este proyecto
   annotations:
     openshift.io/display-name: "NubeBank - Desarrollo"
-    operator.tekton.dev/prune.resources: pipelinerun   # fase 7: limpieza automática de ejecuciones
-    operator.tekton.dev/prune.keep: "5"
+    # Limpieza automática de Tekton (fase 7, ajustada 2026-12-02): el operator crea un
+    # CronJob "tekton-resource-pruner-*" en openshift-pipelines que borra las
+    # PipelineRuns más antiguas; con ellas se van sus TaskRuns y sus pods.
+    #   keep: cuántas conservar por Pipeline (las últimas, para diagnosticar fallos).
+    #   schedule: cada hora (el valor global del clúster es 1 vez al día, a las 08:00).
+    operator.tekton.dev/prune.resources: pipelinerun
+    operator.tekton.dev/prune.keep: "3"
+    operator.tekton.dev/prune.schedule: "15 * * * *"
     openshift.io/description: "Banco ficticio para aprender arquitectura de microservicios"
 ---
 # ResourceQuota: el TECHO de todo el proyecto.
