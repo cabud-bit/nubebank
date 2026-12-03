@@ -1,0 +1,72 @@
+# =====================================================================
+#  Fase 10 - Service Mesh: mTLS STRICT en nubebank-dev
+# =====================================================================
+# PeerAuthentication = "cómo deben llegar las conexiones a estos pods".
+#   PERMISSIVE (por defecto): se acepta mTLS del mesh Y texto plano.
+#   STRICT: SOLO mTLS del mesh. Una conexión en claro se corta, aunque la
+#           NetworkPolicy la deje pasar.
+#
+# Capas de defensa resultantes (de fuera hacia dentro):
+#   NetworkPolicy  -> ¿esta IP/pod puede llegar a este puerto?
+#   STRICT (aquí)  -> ¿viene cifrada y con identidad del mesh?
+#   JWT (Keycloak) -> ¿qué usuario/servicio pide esto y tiene el rol?
+#
+# Solo dos clientes legítimos están FUERA del mesh, y tienen excepción
+# por PUERTO (no por pod entero):
+#   - Router de OpenShift -> gateway:8080 (entrada desde Internet; el TLS
+#     público termina en el router).
+#   - Prometheus -> apps:9464 (solo métricas; la API sigue en STRICT).
+# Las bases de datos NO tienen excepción: solo hablan con el mesh.
+# Kasten y backup-cuentas también están en el mesh (identidad backup-bd).
+#
+# Lo aplica Argo CD (app nubebank-plataforma, include plataforma/0[4-6]-*).
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default                 # sin selector = todo el namespace
+  namespace: nubebank-dev
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: gateway-entrada-router
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    8080:
+      mode: PERMISSIVE          # el router no está en el mesh
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: metricas-apis
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: api }   # clientes, cuentas, transferencias
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    9464:
+      mode: PERMISSIVE          # Prometheus (fuera del mesh); la NetworkPolicy solo lo deja entrar a él
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: metricas-consumidores
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/component: consumidor }   # auditoria, notificaciones
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    9464:
+      mode: PERMISSIVE
