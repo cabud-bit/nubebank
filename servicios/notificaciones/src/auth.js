@@ -17,8 +17,13 @@
 
 const { createRemoteJWKSet, jwtVerify } = require("jose");
 
+// El emisor depende del dominio de CADA clúster: llega en OIDC_ISSUER desde el
+// ConfigMap nubebank-entorno (lo crea herramientas/instalar.sh). Sin valor por
+// defecto a propósito: mejor no arrancar que aceptar tokens de otro emisor.
+if (!process.env.OIDC_ISSUER) throw new Error("Falta OIDC_ISSUER (ConfigMap nubebank-entorno)");
+
 const cfg = {
-  issuer: process.env.OIDC_ISSUER || "https://api-nubebank-dev.apps-crc.testing/auth/realms/nubebank",
+  issuer: process.env.OIDC_ISSUER,
   // Por la red interna: no sale al router ni depende del certificado público.
   interno: process.env.OIDC_INTERNO || "http://keycloak.nubebank-iam.svc.cluster.local:8080/auth/realms/nubebank",
   audiencia: process.env.OIDC_AUDIENCIA || "nubebank-api",
