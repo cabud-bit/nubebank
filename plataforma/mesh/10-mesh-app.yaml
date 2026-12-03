@@ -2,9 +2,8 @@
 #  Fase 10 - Service Mesh: Application de Argo CD del plano de control
 # =====================================================================
 # Argo CD sincroniza plataforma/mesh/plano-de-control/ desde Git.
-# Aplicar a mano (como las otras Applications), DESPUÉS del operator,
-# de los permisos y del cambio de red (ver README.md):
-#   oc apply -f plataforma/mesh/10-mesh-app.yaml
+# PLANTILLA (${REPO_GIT}): la aplica herramientas/instalar.sh, DESPUÉS del
+# operator, de los permisos y del cambio de red (ver README.md).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -15,7 +14,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/cabud-bit/nubebank.git
+    repoURL: ${REPO_GIT}
     targetRevision: main
     path: plataforma/mesh/plano-de-control
   destination:

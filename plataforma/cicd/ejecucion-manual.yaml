@@ -1,6 +1,7 @@
 # Lanzar el pipeline a mano para un servicio:
 #   oc create -f plataforma/cicd/ejecucion-manual.yaml      (create, no apply: generateName)
-# Cambia "servicio" según lo que quieras construir.
+# Cambia "servicio" según lo que quieras construir, y "repositorio" por TU repo
+# (el mismo que REPO_GIT en: oc get cm nubebank-entorno -n nubebank-dev -o yaml).
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -13,6 +14,7 @@ spec:
   params:
     - { name: servicio, value: clientes }
     - { name: revision, value: main }
+    - { name: repositorio, value: "https://github.com/<dueño>/<repo>.git" }
   workspaces:
     - name: fuente
       emptyDir: {}      # volumen temporal por Task: sin PVC ni affinity assistant

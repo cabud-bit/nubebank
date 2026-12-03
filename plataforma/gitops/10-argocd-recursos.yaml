@@ -1,0 +1,41 @@
+# =====================================================================
+#  Reservas (requests) de Argo CD ajustadas a lo MEDIDO
+# =====================================================================
+# OpenShift GitOps reserva por defecto ~1,9 CPU y ~2,4 GiB para su instancia
+# openshift-gitops. Medido en NubeBank (2026-12-03): ~0,02 CPU y ~1 GiB, casi
+# todo en el application-controller. En un clúster de un solo nodo (CRC) lo
+# reservado y no usado no lo puede usar nadie más.
+# Regla: request = uso medido + margen; limit = techo de seguridad.
+#
+# Es un parche del CR ArgoCD (lo gestiona el operator), como el de Tekton Chains:
+#   oc patch argocd openshift-gitops -n openshift-gitops --type merge \
+#     --patch-file plataforma/gitops/10-argocd-recursos.yaml
+# (lo aplica herramientas/instalar.sh)
+spec:
+  controller:
+    resources:
+      requests: { cpu: 50m, memory: 1Gi }      # medido ~750 MiB: crece con nº de recursos
+      limits:   { cpu: "2", memory: 2Gi }
+  repo:
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits:   { cpu: "1", memory: 1Gi }
+  server:
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+  redis:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+  applicationSet:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }     # no usamos ApplicationSets
+      limits:   { cpu: "1", memory: 512Mi }
+  sso:
+    provider: dex
+    dex:
+      openShiftOAuth: true
+      resources:
+        requests: { cpu: 10m, memory: 64Mi }
+        limits:   { cpu: 500m, memory: 256Mi }

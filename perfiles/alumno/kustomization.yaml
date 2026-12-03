@@ -1,0 +1,30 @@
+# =====================================================================
+#  Perfil ALUMNO: NubeBank en un portátil de 32 GB (CRC con ~20 GB)
+# =====================================================================
+# Componente de Kustomize: lo activa la Application de Argo CD de ESE clúster
+# (spec.source.kustomize.components), que crea herramientas/instalar.sh --perfil alumno.
+# El repositorio es el mismo para todos; el perfil lo elige cada clúster.
+#
+# Qué cambia respecto a la base (perfil completo):
+#   - 1 réplica por servicio (la base usa 2: alta disponibilidad).
+#   - HPA desde 1 (sigue pudiendo escalar si hay carga y métricas).
+#   - Sin PodDisruptionBudgets: con 1 réplica, "minAvailable: 1" impediría
+#     cualquier interrupción voluntaria (drain del nodo). Es el antipatrón que
+#     avisa plataforma/06-resiliencia.yaml.
+# Lo que NO cambia: seguridad (NetworkPolicies, mTLS STRICT, AuthorizationPolicy,
+# admisión, imágenes firmadas). El alumno aprende con las mismas reglas que prod.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { kind: Deployment, name: "^(gateway|clientes|cuentas|transferencias|auditoria)$" }
+    patch: |
+      - { op: replace, path: /spec/replicas, value: 1 }
+  - target: { kind: HorizontalPodAutoscaler }
+    patch: |
+      - { op: replace, path: /spec/minReplicas, value: 1 }
+  - target: { kind: PodDisruptionBudget }
+    patch: |
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata: { name: no-importa }

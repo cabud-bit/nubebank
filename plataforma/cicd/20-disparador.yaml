@@ -55,7 +55,10 @@ data:
   disparador.js: |
     // Sondea GitHub y crea PipelineRuns para los servicios modificados.
     const fs = require("fs");
-    const REPO = process.env.REPO;                         // "cabud-bit/nubebank"
+    // Repositorio de ESTE clúster (cada alumno vigila su fork): ConfigMap nubebank-entorno.
+    const REPO = process.env.REPO_GITHUB;                  // "<dueño>/<repo>" (API de GitHub)
+    const REPO_GIT = process.env.REPO_GIT;                 // URL https para clonar
+    if (!REPO || !REPO_GIT) throw new Error("Faltan REPO_GITHUB / REPO_GIT (ConfigMap nubebank-entorno)");
     const RAMA = process.env.RAMA || "main";
     const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones"];
     const NS = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8");
@@ -145,7 +148,7 @@ data:
             status: "PipelineRunPending",       // a la cola: lo arranca avanzarCola()
             pipelineRef: { name: "nubebank-ci" },
             taskRunTemplate: { serviceAccountName: "ci-nubebank" },
-            params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }],
+            params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }, { name: "repositorio", value: REPO_GIT }],
             workspaces: [{ name: "fuente", emptyDir: {} }],
           },
         });
@@ -199,8 +202,9 @@ spec:
             - name: disparador
               image: image-registry.openshift-image-registry.svc:5000/openshift/nodejs:22-ubi9-minimal
               command: ["node", "/script/disparador.js"]
+              envFrom:
+                - configMapRef: { name: nubebank-entorno }   # REPO_GITHUB, REPO_GIT (los pone herramientas/instalar.sh)
               env:
-                - { name: REPO, value: cabud-bit/nubebank }
                 - { name: RAMA, value: main }
                 - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
               securityContext:

@@ -1,0 +1,53 @@
+# =====================================================================
+#  BASE de NubeBank (lo que despliega la Application "nubebank-servicios")
+# =====================================================================
+# Kustomize: esta base es IGUAL para todos los clústeres. Las diferencias por
+# perfil (réplicas, HPA, PDB...) van en perfiles/<perfil>/; las diferencias por
+# clúster (dominio, claves, contraseñas) NO van en Git: las genera
+# herramientas/instalar.sh (ConfigMap nubebank-entorno, Vault...).
+#
+# Probar el resultado:  oc kustomize perfiles/alumno
+# Servicio o fichero nuevo -> añadirlo a esta lista (Kustomize no admite comodines).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  # gateway/openshift
+  - gateway/openshift/gateway.yaml
+  # plataforma
+  - plataforma/04-serviceaccounts.yaml
+  - plataforma/05-networkpolicies.yaml
+  - plataforma/06-mesh-autorizacion.yaml
+  - plataforma/06-mesh-politicas.yaml
+  - plataforma/06-resiliencia.yaml
+  # plataforma/cicd
+  - plataforma/cicd/10-pipeline.yaml
+  - plataforma/cicd/20-disparador.yaml
+  # plataforma/observabilidad
+  - plataforma/observabilidad/10-recoleccion.yaml
+  - plataforma/observabilidad/20-alertas.yaml
+  - plataforma/observabilidad/30-autoescalado.yaml
+  # servicios/auditoria
+  - servicios/auditoria/openshift/05-secretos.yaml
+  - servicios/auditoria/openshift/10-postgresql-auditoria.yaml
+  - servicios/auditoria/openshift/20-build.yaml
+  - servicios/auditoria/openshift/30-auditoria.yaml
+  # servicios/clientes
+  - servicios/clientes/openshift/05-secretos.yaml
+  - servicios/clientes/openshift/10-mongodb-clientes.yaml
+  - servicios/clientes/openshift/20-build.yaml
+  - servicios/clientes/openshift/30-clientes.yaml
+  # servicios/cuentas
+  - servicios/cuentas/openshift/05-secretos.yaml
+  - servicios/cuentas/openshift/10-postgresql-cuentas.yaml
+  - servicios/cuentas/openshift/20-build.yaml
+  - servicios/cuentas/openshift/30-cuentas.yaml
+  - servicios/cuentas/openshift/40-backup.yaml
+  # servicios/notificaciones
+  - servicios/notificaciones/openshift/05-secretos.yaml
+  - servicios/notificaciones/openshift/20-build.yaml
+  - servicios/notificaciones/openshift/30-notificaciones.yaml
+  # servicios/transferencias
+  - servicios/transferencias/openshift/05-secretos.yaml
+  - servicios/transferencias/openshift/10-postgresql-transferencias.yaml
+  - servicios/transferencias/openshift/20-build.yaml
+  - servicios/transferencias/openshift/30-transferencias.yaml

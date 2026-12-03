@@ -244,7 +244,7 @@ spec:
   params:
     - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones" }
     - { name: revision, type: string, default: main }
-    - { name: repositorio, type: string, default: "https://github.com/cabud-bit/nubebank.git" }
+    - { name: repositorio, type: string, description: "URL https del repo (el disparador la toma de nubebank-entorno)" }
   workspaces:
     - name: fuente
   tasks:

@@ -17,6 +17,11 @@
 #     de PLATAFORMA; un equipo no puede cambiarse su propia cuota.
 #   - Piezas de alcance de clúster (operators, monitoreo central, dashboards).
 #   - El simulacro de restauración (50-*.yaml): es un pod de uso puntual.
+#
+# PLANTILLA: no aplicar con "oc apply" a mano. La aplica herramientas/instalar.sh
+# rellenando lo que es propio de cada clúster:
+#   ${REPO_GIT}     -> el repositorio de ESTE clúster (el fork de cada alumno)
+#   ${COMPONENTES}  -> perfil: [] (completo) o [perfiles/alumno]
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -25,13 +30,11 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/cabud-bit/nubebank.git
+    repoURL: ${REPO_GIT}
     targetRevision: main
-    path: .
-    directory:
-      recurse: true
-      include: "{servicios/*/openshift/*.yaml,gateway/openshift/*.yaml,plataforma/0[4-6]-*.yaml,plataforma/observabilidad/[123]0-*.yaml,plataforma/cicd/[12]0-*.yaml}"
-      exclude: "{servicios/*/openshift/50-*.yaml}"
+    path: .                       # kustomization.yaml de la raíz: la BASE (lista explícita de ficheros)
+    kustomize:
+      components: ${COMPONENTES}  # perfil del clúster (perfiles/alumno: 1 réplica, sin PDB)
   destination:
     server: https://kubernetes.default.svc
     # Muchos YAML no dicen metadata.namespace (los aplicábamos con "oc -n nubebank-dev"):
@@ -74,7 +77,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/cabud-bit/nubebank.git
+    repoURL: ${REPO_GIT}
     targetRevision: main
     path: plataforma
     directory:

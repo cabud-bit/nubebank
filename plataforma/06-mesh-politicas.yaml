@@ -40,7 +40,7 @@ spec:
   mtls:
     mode: STRICT
   portLevelMtls:
-    8080:
+    "8080":
       mode: PERMISSIVE          # el router no está en el mesh
 ---
 apiVersion: security.istio.io/v1
@@ -54,7 +54,7 @@ spec:
   mtls:
     mode: STRICT
   portLevelMtls:
-    9464:
+    "9464":
       mode: PERMISSIVE          # Prometheus (fuera del mesh); la NetworkPolicy solo lo deja entrar a él
 ---
 apiVersion: security.istio.io/v1
@@ -68,5 +68,5 @@ spec:
   mtls:
     mode: STRICT
   portLevelMtls:
-    9464:
+    "9464":
       mode: PERMISSIVE
