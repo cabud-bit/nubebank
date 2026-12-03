@@ -18,6 +18,13 @@ const pool = new Pool({
   idleTimeoutMillis: 30000,
 });
 
+// Una conexión INACTIVA del pool puede morir sin que nadie la esté usando
+// (failover o reinicio de PostgreSQL, red, o el mesh revocando acceso: fase 10).
+// pg emite entonces 'error' en el Pool; sin este manejador Node lo trata como
+// error no capturado y MATA el proceso. El pool ya descarta esa conexión y
+// abrirá otra en la siguiente consulta: basta con registrarlo.
+pool.on("error", (err) => console.error(JSON.stringify({ nivel: "warn", msg: "conexión inactiva de PostgreSQL perdida", error: err.message })));
+
 // Esquema. Las reglas de negocio críticas viven TAMBIÉN en la base:
 //  - CHECK (saldo >= 0): aunque el código tenga un bug, la BD no acepta saldos negativos.
 //  - NUMERIC(18,2): decimal exacto. NUNCA float para dinero (0.1 + 0.2 = 0.30000000000000004).

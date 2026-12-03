@@ -33,6 +33,13 @@ const pool = new Pool({
   user: process.env.PGUSER, password: process.env.PGPASSWORD, database: process.env.PGDATABASE,
   max: 5, connectionTimeoutMillis: 3000,
 });
+
+// Una conexión INACTIVA del pool puede morir sin que nadie la esté usando
+// (failover o reinicio de PostgreSQL, red, o el mesh revocando acceso: fase 10).
+// pg emite entonces 'error' en el Pool; sin este manejador Node lo trata como
+// error no capturado y MATA el proceso. El pool ya descarta esa conexión y
+// abrirá otra en la siguiente consulta: basta con registrarlo.
+pool.on("error", (err) => log("warn", "conexión inactiva de PostgreSQL perdida", { error: err.message }));
 const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS eventos (
   id               TEXT PRIMARY KEY,          -- id del evento: la base de la idempotencia

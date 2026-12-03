@@ -1,0 +1,183 @@
+# =====================================================================
+#  Fase 10 - Service Mesh: AuthorizationPolicy por IDENTIDAD (L4)
+# =====================================================================
+# NetworkPolicy pregunta "¿qué ETIQUETAS tiene el pod que llama?". Cualquiera
+# que pueda crear un pod puede ponerse cualquier etiqueta.
+# AuthorizationPolicy pregunta "¿qué IDENTIDAD (certificado mTLS) trae?":
+#   spiffe://cluster.local/ns/<ns>/sa/<serviceaccount>
+# Esa identidad la firma istiod solo si el pod corre con esa ServiceAccount.
+#
+# Grafo permitido (mismo que las NetworkPolicies, ahora por identidad):
+#   router (fuera del mesh)  ──► gateway:8080
+#   gateway                  ──► clientes, cuentas, transferencias, auditoria, notificaciones
+#   transferencias           ──► cuentas ──► clientes
+#   cada servicio            ──► SU base de datos
+#   backup-bd (Kasten/CronJob) ─► todas las bases de datos
+#   Prometheus (fuera)       ──► apps:9464
+#
+# Reglas del juego (Istio):
+#   - Si un pod tiene al menos una política ALLOW, todo lo que no coincida se DENIEGA.
+#   - "permitir-nada" (abajo) aplica a TODO el namespace: un pod nuevo sin
+#     política propia no recibe nada (denegar por defecto, como el default-deny de red).
+#   - Sin waypoint, ztunnel solo entiende L4: identidad, namespace, puerto.
+#     (Rutas y métodos HTTP necesitan waypoint; si se ponen aquí, ztunnel
+#      DENIEGA todo por seguridad.)
+#   - serviceAccounts: ["ns/sa"] no fija el trust domain: portable a otro clúster (DR).
+#   - Las sondas del kubelet no pasan por ztunnel: no necesitan regla.
+#
+# Lo aplica Argo CD (app nubebank-plataforma, include plataforma/0[4-6]-*).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: permitir-nada
+  namespace: nubebank-dev
+  annotations:
+    # DESPUÉS de las ALLOW. ztunnel reevalúa también las conexiones YA abiertas:
+    # si esta llega sola un instante, corta todo (pasó al aplicarla a mano el
+    # 2026-12-03 y tumbó los pools de PostgreSQL; ver README del mesh).
+    argocd.argoproj.io/sync-wave: "1"
+spec: {}                        # ALLOW sin reglas = no coincide nada = denegar por defecto
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: gateway
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  action: ALLOW
+  rules:
+    - to: [{ operation: { ports: ["8080"] } }]   # router: fuera del mesh, sin identidad (la NP ya limita a él)
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: metricas
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/part-of: nubebank }
+  action: ALLOW
+  rules:
+    - to: [{ operation: { ports: ["9464"] } }]   # Prometheus: fuera del mesh; solo el puerto de métricas
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: clientes
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: clientes }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/cuentas"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: cuentas
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: cuentas }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/transferencias"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# Una por servicio: el selector de Istio SOLO admite matchLabels; con matchExpressions
+# queda vacío y la política se aplicaría a TODO el namespace (aviso del dry-run).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: transferencias
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: transferencias }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: auditoria
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: auditoria }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: notificaciones
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: notificaciones }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# ---- Bases de datos: su servicio dueño + backup-bd. Nadie más. ----
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: mongodb-clientes
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: mongodb-clientes }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/clientes", "nubebank-dev/backup-bd"] } }]
+      to: [{ operation: { ports: ["27017"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: postgresql-cuentas
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgresql-cuentas }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/cuentas", "nubebank-dev/backup-bd"] } }]
+      to: [{ operation: { ports: ["5432"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: postgresql-transferencias
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgresql-transferencias }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/transferencias", "nubebank-dev/backup-bd"] } }]
+      to: [{ operation: { ports: ["5432"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: postgresql-auditoria
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgresql-auditoria }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/auditoria", "nubebank-dev/backup-bd"] } }]
+      to: [{ operation: { ports: ["5432"] } }]
