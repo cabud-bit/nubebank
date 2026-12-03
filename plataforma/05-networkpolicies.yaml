@@ -33,6 +33,25 @@ spec:
   podSelector: {}          # todos los pods del proyecto
   policyTypes: [Ingress]   # sin reglas "ingress" = nada entra
 ---
+# 1b) Sondas del kubelet con Service Mesh ambient
+#     En los pods enrolados, istio-cni traduce el origen de las sondas
+#     (liveness/readiness) a 169.254.7.127 para que ztunnel las reconozca y
+#     las deje pasar sin mTLS. OVN ya no las ve como "tráfico del nodo" y el
+#     default-deny las bloquea -> reinicios en bucle (probado 2026-12-03).
+#     Solo esa IP (link-local, no enrutable desde fuera) y solo el puerto de las apps.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-sondas-kubelet-mesh
+  namespace: nubebank-dev
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: { cidr: 169.254.7.127/32 }
+      ports: [{ port: 8080, protocol: TCP }]
+---
 # 2) Gateway: lo único que recibe tráfico desde fuera (router de OpenShift)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
