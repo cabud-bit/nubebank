@@ -19,6 +19,75 @@
 # (SonarQube), escaneo de la imagen (ACS/Clair), firma de la imagen (Tekton Chains)
 # y aprobación manual antes de producción.
 
+# ---------------------------------------------------------------------
+#  Identidad de CI: SA propia con MÍNIMO privilegio (fase 10, 2026-12-03)
+# ---------------------------------------------------------------------
+# Antes las Tasks corrían con la SA "pipeline" que el operator crea en cada
+# proyecto con el rol "edit": podía LEER SECRETS (contraseñas de BD traídas de
+# Vault), crear pods, hacer exec... Si un paso del pipeline se compromete (una
+# dependencia npm maliciosa en "verificar", por ejemplo) hereda todo eso.
+# ci-nubebank solo puede lo que el pipeline hace de verdad:
+#   construir  -> start-build --from-dir, logs, wait, tag
+#   desplegar  -> rollout status + annotate de los 5 Deployments
+# Sin secrets, sin pods, sin exec. (El clonado y npm no tocan la API.)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-nubebank
+  namespace: nubebank-dev
+  labels: { app.kubernetes.io/part-of: nubebank }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-nubebank
+  namespace: nubebank-dev
+rules:
+  - apiGroups: [build.openshift.io]
+    resources: [buildconfigs]
+    verbs: [get]
+  - apiGroups: [build.openshift.io]
+    resources: [buildconfigs/instantiatebinary]     # oc start-build --from-dir
+    verbs: [create]
+  - apiGroups: [build.openshift.io]
+    resources: [builds]
+    verbs: [get, list, watch]
+  - apiGroups: [build.openshift.io]
+    resources: [builds/log]
+    verbs: [get]
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreams, imagestreamtags]      # oc tag <svc>:latest <svc>:<commit>
+    verbs: [get, create, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch]                       # oc rollout status
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [clientes, cuentas, transferencias, auditoria, notificaciones]
+    verbs: [patch]                                  # oc annotate (commit desplegado)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-nubebank
+  namespace: nubebank-dev
+subjects:
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-dev }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank }
+---
+# Tekton Chains sube la FIRMA y la atestación de la imagen al registry usando
+# las credenciales de la SA del TaskRun. Sin push, la firma falla y la
+# ClusterImagePolicy impide arrancar la imagen (SignatureValidationFailed,
+# visto 2026-12-03). Solo en este proyecto.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-nubebank-image-pusher
+  namespace: nubebank-dev
+subjects:
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-dev }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:image-pusher }
+---
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:

@@ -9,7 +9,7 @@ metadata:
 spec:
   pipelineRef: { name: nubebank-ci }
   taskRunTemplate:
-    serviceAccountName: pipeline
+    serviceAccountName: ci-nubebank
   params:
     - { name: servicio, value: clientes }
     - { name: revision, value: main }
