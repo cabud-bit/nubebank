@@ -1,0 +1,4 @@
+# Los scripts de bash SIEMPRE con fin de línea LF, también al clonar en Windows
+# (con CRLF, bash falla: "$'\r': command not found"). Afecta a instalar.sh,
+# verificar.sh, probar-admision.sh y 20-vault-configurar.sh.
+*.sh text eol=lf
