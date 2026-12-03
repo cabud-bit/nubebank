@@ -7,23 +7,30 @@
 # desarrollador, un alumno, o una SA de CI mal configurada): la política debe
 # frenarlo AUNQUE el RBAC le deje. Se le da edit solo durante la prueba.
 N=nubebank-dev; SA=system:serviceaccount
+# Imagen cualquiera del clúster (con --dry-run no se descarga).
+IMG=$(oc get sts postgresql-cuentas -n $N -o jsonpath='{.spec.template.spec.containers[0].image}')
+FALLOS=0
 PIPE=prueba-admision-editor
 oc create rolebinding prueba-admision-editor -n $N --clusterrole=edit --user=$PIPE >/dev/null
 trap 'oc delete rolebinding prueba-admision-editor -n $N >/dev/null' EXIT
 pod() { # nombre sa campo(serviceAccountName|serviceAccount)
 cat <<Y
 {"apiVersion":"v1","kind":"Pod","metadata":{"name":"$1","namespace":"$N","labels":{"prueba":"admision"}},
- "spec":{"$3":"$2","automountServiceAccountToken":false,"containers":[{"name":"c","image":"registry.redhat.io/rhel9/postgresql-15@sha256:5ce0cfc510cf65442c21c7b8cd36e8f169536cd50d0c6e1010a8d9bb8bf13ab3","command":["sleep","1"]}]}}
+ "spec":{"$3":"$2","automountServiceAccountToken":false,"containers":[{"name":"c","image":"$IMG","command":["sleep","1"]}]}}
 Y
 }
 crear() { pod "$1" "$2" "$3" | oc create --dry-run=server -f - "${@:4}"; }
-falso() { oc get deploy -n $N cuentas -o json | python -c "import sys,json;d=json.load(sys.stdin);d['metadata']={'name':'cuentas-falso','namespace':'$N'};d.pop('status',None);print(json.dumps(d))" | oc create --dry-run=server -f - "$@"; }
-imagen() { oc get deploy -n $N cuentas -o json | python -c "import sys,json;d=json.load(sys.stdin);d['spec']['template']['spec']['containers'][0]['image']='registry.example/x@sha256:'+'0'*64;print(json.dumps(d))" | oc replace --dry-run=server -f - "$@"; }
+# (Sin python ni jq: "oc ... --local" transforma el YAML sin tocar el clúster.)
+falso() { oc create deployment cuentas-falso -n $N --image="$IMG" --dry-run=client -o yaml |
+          oc set serviceaccount --local -f - cuentas -o yaml | oc create --dry-run=server -f - "$@"; }
+imagen() { oc get deploy -n $N cuentas -o yaml |
+           oc set image --local -f - "*=registry.example/x@sha256:$(printf '0%.0s' $(seq 64))" -o yaml |
+           oc replace --dry-run=server -f - "$@"; }
 caso() { # esperado descripcion comando...
   esp=$1; desc=$2; shift 2
   out=$("$@" 2>&1); rc=$?
   if echo "$out" | grep -q "NubeBank:"; then v=DENEGADO; elif [ $rc -eq 0 ]; then v=PERMITIDO; else v="ERROR($(echo "$out"|tail -1|cut -c1-80))"; fi
-  [ "$v" = "$esp" ] && ok="ok " || ok="XX "
+  if [ "$v" = "$esp" ]; then ok="ok "; else ok="XX "; FALLOS=$((FALLOS + 1)); fi
   printf '%s %-62s %s\n' "$ok" "$desc" "$v"
 }
 echo "--- Flujos legítimos"
@@ -47,3 +54,5 @@ caso DENEGADO  "editor cambia la SA de deploy/clientes a cuentas" oc set service
 caso DENEGADO  "editor pide token de sa/cuentas"                 oc create token -n $N cuentas --duration=10m --as=$PIPE
 P=$(oc get pod -n $N -l app.kubernetes.io/name=cuentas -o jsonpath='{.items[0].metadata.name}')
 caso DENEGADO  "editor hace exec en un pod de cuentas"           oc exec -n $N $P --as=$PIPE -- true
+echo "--- $FALLOS fallos"
+exit $((FALLOS > 0))

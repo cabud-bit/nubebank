@@ -4,60 +4,81 @@
 y **verificado**, igual en cada clúster. Cada pieza nueva del proyecto debe entrar en este
 camino (instalación + verificación); nada de "aplicar a mano" que no esté aquí.
 
-Inventario hecho el 2026-12-03. Estado: **pendiente** salvo lo marcado.
+```bash
+bash herramientas/instalar.sh     # instala (idempotente: repetir no cambia nada)
+bash herramientas/verificar.sh    # 44 comprobaciones; salida 0 = verde
+```
 
-## 1. Lo que ya es repetible (Argo CD desde Git)
+Estado (2026-12-03): **hecho**. Probado sobre el clúster de desarrollo: dos ejecuciones
+seguidas del instalador → 0 cambios en la segunda, 0 reinicios de pods; `verificar.sh` 44/44.
+Pendiente: una instalación sobre un CRC **recién creado** (`crc delete`), que es la prueba
+definitiva (ver §6).
+
+## 1. Fases del instalador (`herramientas/instalar.sh`)
+
+Cada fase espera a lo anterior (CSV `Succeeded`, CRDs, namespaces, pods): nada de `sleep` a ciegas.
+
+| Fase | Qué hace |
+|---|---|
+| `entorno` | ConfigMap `nubebank-entorno`: dominio (de `ingresses.config/cluster`), repo Git, perfil, piezas omitidas |
+| `operadores` | Pipelines, GitOps, Kafka, Service Mesh 3, External Secrets (+ Compliance) |
+| `cluster` | OVN `routingViaHost` (solo si falta), Tekton Chains, recursos de Argo CD, plugins de consola, grupo de admins de Argo, monitoreo de aplicaciones + dashboard |
+| `permisos_argo` | Lo que Argo CD no puede darse a sí mismo (mesh, Kasten) |
+| `proyecto` | `nubebank-dev` con cuota; `nubebank-iam` y `nubebank-eventos` etiquetados; realm de Keycloak |
+| `aplicaciones` | Applications de Argo CD (plantillas con repo y perfil de este clúster), Vault, Kasten |
+| `vault` | NetworkPolicy, init + unseal + configuración + operador/emergencia + secretos aleatorios, **revoca el raíz**; SecretStores; fuerza la sincronización de ExternalSecrets |
+| `firmas` | ClusterImagePolicy con la clave pública de Chains de **este** clúster |
+| `admision` | ValidatingAdmissionPolicy de identidades del mesh |
+| `imagenes` | Encola la primera construcción de los 5 servicios (el disparador de CI las lanza de una en una) |
+| `kasten` | Credenciales S3 generadas, almacén, bucket con Object Lock, blueprints, política |
+| `cumplimiento` | Escaneo PCI-DSS (+ NetworkPolicy de hostpath-provisioner si existe) |
+
+## 2. Lo que vive en Git (igual para todos)
 
 | Application | Qué despliega |
 |---|---|
-| `nubebank-servicios` | 5 servicios + BDs, gateway, SAs, NetworkPolicies, mTLS STRICT, AuthorizationPolicy, PDBs, monitoreo, HPA, pipeline CI (SA `ci-nubebank`) |
+| `nubebank-servicios` | Kustomize en la raíz (`kustomization.yaml`) + componente de perfil (`perfiles/alumno`): servicios, BDs, gateway, SAs, NetworkPolicies, mTLS, AuthorizationPolicy, PDBs, monitoreo, HPA, pipeline CI |
 | `nubebank-plataforma` | Keycloak, Kafka, topics/usuarios, ExternalSecrets de iam/eventos |
-| `nubebank-mesh` | plano de control del mesh (istiod, istio-cni, ztunnel) |
-| `vault`, `kasten` | charts Helm |
+| `nubebank-mesh` | Plano de control del mesh (istiod, istio-cni, ztunnel) |
+| `vault`, `kasten` | Charts Helm |
 
-## 2. Pasos a mano pero declarativos → irán a un bootstrap ordenado
+## 3. Lo que NACE en cada clúster (lo genera el instalador, nunca va a Git)
 
-Orden actual (cada uno espera al anterior):
+| Pieza | Cómo |
+|---|---|
+| Dominio de las Routes | Leído del clúster → `URL_PUBLICA`, `OIDC_ISSUER`, `KC_HOSTNAME` (ConfigMap `nubebank-entorno`). El código no tiene valor por defecto: falla si falta |
+| Repositorio Git | `git remote` del clon (cada alumno, su fork) → `repoURL` de las Applications y el disparador de CI |
+| Clave de firma | Chains la genera en `signing-secrets`; el instalador copia la **pública** a la ClusterImagePolicy. Una clave común obligaría a repartir la privada |
+| Vault | 5 llaves Shamir + credenciales de operador/emergencia → `../secretos/` (fuera del repo). Raíz revocado |
+| Contraseñas (BDs, Kafka, Keycloak, OIDC, usuarios de prueba) | Aleatorias, solo en Vault (los usuarios de prueba también en `../secretos/usuarios-prueba.json`) |
+| Credenciales S3 de Kasten | Aleatorias, en dos Secrets del clúster |
 
-1. Operators: `cicd/00` (Pipelines, GitOps), `seguridad/00` (ESO), `eventos/00` (Kafka),
-   `mesh/00` (OSSM 3), `cumplimiento/00` (Compliance). Esperar CSV `Succeeded`.
-2. Configuración del clúster: `observabilidad/00` (user workload monitoring), parche OVN
-   `routingViaHost: true` (mesh), parche `cicd/30-tekton-chains.yaml` (Chains + `createRbacResource: false`),
-   `cicd/05` (plugins de consola), `gitops/acceso-argocd.yaml`.
-3. Permisos de Argo: `backup/00`, `mesh/05`.
-4. Proyecto: `01-proyecto-dev.yaml` (namespace, cuota, etiquetas `banco`, `istio.io/dataplane-mode`).
-5. Applications: `gitops/aplicaciones.yaml`, `seguridad/10`, `backup/10`, `mesh/10`.
-6. Vault: `seguridad/15`, inicializar + abrir + `20-vault-configurar.sh`, SecretStores `30–32`,
-   cargar los valores de los secretos.
-7. Políticas de clúster: `seguridad/40` (imágenes firmadas), `seguridad/50` (admisión).
-8. Backup: `backup/20–60` (almacén S3, perfil, blueprints, política).
-9. Cumplimiento: `cumplimiento/10`, `20` (esta última solo en CRC).
+## 4. Perfiles y piezas opcionales
 
-## 3. Lo que NACE en cada clúster → el bootstrap debe generarlo (no puede ir en Git)
+- `--perfil alumno` (por defecto en un clúster nuevo): 1 réplica, HPA mín. 1, sin PDBs. La
+  seguridad es **idéntica** al perfil completo. `--perfil completo`: réplicas de producción.
+- `--sin kasten,cumplimiento,monitoreo`: piezas que no se instalan. Ambos se recuerdan en el clúster.
 
-| Pieza | Problema hoy | Solución prevista |
-|---|---|---|
-| **Dominio** (`apps-crc.testing`) | Fijo en `iam/keycloak.yaml` (`KC_HOSTNAME`), `iam/realm-nubebank.json` (redirect URIs), default de `OIDC_ISSUER` en `src/auth.js` (5 servicios) | Leer `ingresses.config/cluster .spec.domain` e inyectarlo como parámetro de las Applications de Argo (Kustomize). El código sin default: falla si falta la variable |
-| **Clave de firma de Chains** | `cicd/cosign.pub` es la de ESTE clúster; en otro, la ClusterImagePolicy rechazaría todas las imágenes | El bootstrap lee la pública de `openshift-pipelines/signing-secrets` y genera la ClusterImagePolicy. (Alternativa de curso: una clave común para todos los alumnos) |
-| **Vault** | init/unseal manual, llaves fuera del repo | Script que inicializa, guarda las llaves FUERA del repo, abre, configura y carga secretos **generados aleatoriamente** por clúster |
-| **Almacén S3 de Kasten** | credenciales creadas a mano | Generadas por el bootstrap (Secret fuera de Git) |
-| **Contraseñas** (BDs, Kafka, Keycloak) | cargadas a mano en Vault | Generadas aleatoriamente por el bootstrap: cada alumno tiene las suyas |
+## 5. Particular de CRC
 
-## 4. Particular de CRC
-
-- NetworkPolicy de `hostpath-provisioner` (`cumplimiento/20`): solo si existe ese componente.
-- Recursos: CRC con 12 CPU; cuota `limits.cpu: 12` en `nubebank-dev`. Con 3 pipelines a la vez no cabe (2026-12-03).
+- Portátil de 32 GB: `crc config set memory 20480`, `cpus 8`, `disk-size 100`,
+  `enable-cluster-monitoring true` (ver README).
+- La NetworkPolicy de `hostpath-provisioner` solo se aplica si existe ese componente.
 - Suspender el PC deja OpenShift "Unreachable": `herramientas/crc-arrancar.ps1`.
 
-## 5. Verificación automática (lo que hoy hacemos a mano en cada fase)
+## 6. Verificación (`herramientas/verificar.sh`)
 
-Un `herramientas/verificar.sh` que termine en verde/rojo:
-
+- [x] Argo: todas las Applications `Synced Healthy`
+- [x] Deployments/StatefulSets listos; Kafka `Ready`
+- [x] Vault abierto; ExternalSecrets sincronizados
+- [x] Route → gateway 200; API sin token 401; emisor de Keycloak = `OIDC_ISSUER`; consola admin de Keycloak cerrada
+- [x] mTLS STRICT: intruso fuera del mesh sin respuesta
+- [x] AuthorizationPolicy: intruso dentro del mesh con `sa/default` sin respuesta
+  (con **control positivo**: `sa/backup-bd` sí conecta → la prueba es válida)
 - [x] Control de admisión: `herramientas/probar-admision.sh` (18 casos)
-- [ ] Caminos del grafo de servicios (gateway → servicios → BDs) y entrada por la Route
-- [ ] mTLS: STRICT activo; intruso fuera del mesh rechazado
-- [ ] AuthorizationPolicy: intruso dentro del mesh con `sa/default` rechazado
-- [ ] Prometheus `up=1` en todos los pods (puerto 9464)
-- [ ] Imágenes firmadas (`chains.tekton.dev/signed=true`) y política aplicada
-- [ ] Backup: Job `backup-cuentas` y RunAction de Kasten completos
-- [ ] Argo: todas las Applications `Synced Healthy`
+- [x] ClusterImagePolicy con la clave de este clúster; servicios desplegados por digest
+- [x] Prometheus `up=1` en todos los objetivos
+- [x] Backup: CronJob y última ejecución de Kasten (AVISO si aún no han corrido)
+
+**Prueba definitiva pendiente:** `crc delete` + `crc start` + `instalar.sh` + `verificar.sh` en
+verde, sin tocar nada a mano. Antes: copia de `../secretos/` y un backup verificado.

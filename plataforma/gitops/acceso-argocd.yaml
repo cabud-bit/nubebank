@@ -23,6 +23,8 @@
 #     ("Log in via OpenShift"); el grupo se lee al iniciar sesión.
 #
 # FUERA de Argo CD (a propósito): los grupos son recursos de clúster y
+# (El instalador NO aplica este fichero: AÑADE el usuario al grupo con
+#  "oc adm groups add-users", para no quitar a quien ya esté. Ver --admin-argo.)
 # controlan el acceso al propio Argo CD. Aplicar a mano como admin en cada
 # clúster (sitio principal y sitio DR):
 #   oc apply -f plataforma/gitops/acceso-argocd.yaml

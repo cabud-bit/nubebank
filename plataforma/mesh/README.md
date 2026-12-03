@@ -52,7 +52,7 @@ oc patch network.operator.openshift.io cluster --type=merge -p '{"spec":{"defaul
 oc apply -f plataforma/mesh/05-permisos-argocd.yaml
 oc apply -f plataforma/mesh/10-mesh-app.yaml
 oc apply -f plataforma/seguridad/50-admision-identidades.yaml    # control de admisión (ámbito clúster)
-bash herramientas/probar-admision.sh                              # 18 "ok"
+bash herramientas/probar-admision.sh                              # 18 "ok" (o todo junto: herramientas/instalar.sh + verificar.sh)
 oc get istio,istiocni,ztunnel                                    # los tres Healthy
 ```
 

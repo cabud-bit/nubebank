@@ -24,6 +24,34 @@ nubebank/
 | 7. DevOps        | ✅ | Pipelines y GitOps |
 | 8. Resiliencia   | ✅ | Caos controlado, idempotencia |
 
+## Instalación en un clúster nuevo (un comando)
+
+Los "Pasos" de abajo cuentan **cómo** se construyó cada pieza, para aprender. Para tener
+el banco completo en un clúster vacío (portátil de alumno, sitio DR...) no hace falta
+seguirlos: el instalador hace todo en orden, esperando a cada dependencia, y se puede
+repetir sin miedo (idempotente). Detalles: [REPETIBILIDAD.md](REPETIBILIDAD.md).
+
+```powershell
+# CRC en un portátil de 32 GB (una vez, antes de crc start):
+crc config set memory 20480
+crc config set cpus 8
+crc config set disk-size 100
+crc config set enable-cluster-monitoring true
+crc start
+```
+
+```powershell
+# Desde tu fork del repositorio, como administrador (Git Bash):
+bash herramientas/instalar.sh            # perfil "alumno": 1 réplica por servicio
+bash herramientas/verificar.sh           # verde = banco funcionando y defensas probadas
+```
+
+- Lo que cambia de un clúster a otro (dominio, clave de firma, contraseñas, llaves de
+  Vault) lo **descubre o genera** el instalador; nunca va a Git. Llaves y contraseñas
+  quedan en `../secretos/` (fuera del repositorio).
+- Opciones: `--perfil completo` (réplicas de producción), `--sin kasten,cumplimiento,monitoreo`,
+  `--repo <url de tu fork>`. Fases sueltas: `bash herramientas/instalar.sh vault firmas`.
+
 ## Paso 1: el proyecto
 
 ```powershell
