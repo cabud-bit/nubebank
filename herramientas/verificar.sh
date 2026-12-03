@@ -125,6 +125,20 @@ else
 fi
 
 # ---------------------------------------------------------------------
+titulo "Asistente (IA): no da más de lo que el usuario ya puede ver"
+estado_ia=$(curl -sk --max-time 10 "$URL/api/asistente/info" | grep -o '"ollama":"[^"]*"' | cut -d'"' -f4)
+if [ "$estado_ia" = disponible ]; then
+  bien "Ollama alcanzable desde el clúster ($(entorno OLLAMA_URL), modelo $(entorno OLLAMA_MODELO))"
+  if out=$(bash herramientas/probar-asistente.sh 2>&1); then
+    bien "probar-asistente.sh: $(grep -c '^ok ' <<<"$out") ataques/controles ok"
+  else
+    mal "probar-asistente.sh:"; grep '^XX' -A2 <<<"$out" | sed 's/^/      /'
+  fi
+else
+  aviso "asistente sin modelo (ollama: ${estado_ia:-sin respuesta}); ¿Ollama encendido en $(entorno OLLAMA_URL)?"
+fi
+
+# ---------------------------------------------------------------------
 titulo "Cadena de suministro: solo imágenes firmadas por ESTE clúster"
 pub=$(oc get secret signing-secrets -n openshift-pipelines -o jsonpath='{.data.cosign\.pub}' 2>/dev/null)
 pol=$(oc get clusterimagepolicy nubebank-servicios-firmados -o jsonpath='{.spec.policy.rootOfTrust.publicKey.keyData}' 2>/dev/null)

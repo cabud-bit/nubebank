@@ -53,10 +53,22 @@ async function api(ctx, servicio, ruta) {
   return cuerpo;
 }
 
+// Montos YA ESCRITOS como los muestra el banco: el modelo los copia, no los
+// formatea. (Primera versión: con el número crudo "36884.00" el modelo escribía
+// "$36.884,00" o "$1.00 CLP". Un banco no deja la aritmética ni el formato de
+// las cifras a un modelo de lenguaje.)
+function dinero(monto, moneda) {
+  const n = Number(monto);
+  const [ent, dec] = Math.abs(n).toFixed(moneda === "CLP" ? 0 : 2).split(".");
+  const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return (n < 0 ? "-" : "") + (moneda === "CLP" ? `$${miles}` : `US$${miles},${dec}`);
+}
+const dia = (f) => (f ? String(f).slice(0, 10) : null);
+
 // Lo mínimo que el modelo necesita (minimizar datos: lo que no se envía no se filtra).
-const cuenta = (c) => ({ numero: c.numeroCuenta, cliente: c.clienteId, tipo: c.tipo, moneda: c.moneda, saldo: c.saldo, estado: c.estado });
-const mov = (m) => ({ fecha: m.fecha, tipo: m.tipo, monto: m.monto, saldo: m.saldoResultante, descripcion: m.descripcion });
-const transf = (t) => ({ id: t.id, fecha: t.creada, origen: t.cuentaOrigen, destino: t.cuentaDestino, monto: t.monto, moneda: t.moneda, estado: t.estado, motivo: t.motivo, descripcion: t.descripcion });
+const cuenta = (c) => ({ numero: c.numeroCuenta, cliente: c.clienteId, tipo: c.tipo, saldo: dinero(c.saldo, c.moneda), estado: c.estado });
+const mov = (moneda) => (m) => ({ fecha: dia(m.fecha), tipo: m.tipo, monto: dinero(m.monto, moneda), saldo: dinero(m.saldoResultante, moneda), descripcion: m.descripcion });
+const transf = (t) => ({ id: t.id, fecha: dia(t.creada), origen: t.cuentaOrigen, destino: t.cuentaDestino, monto: dinero(t.monto, t.moneda), estado: t.estado, motivo: t.motivo, descripcion: t.descripcion });
 const cliente = (c) => ({ numeroCliente: c.numeroCliente, nombre: `${c.nombre} ${c.apellido}`, segmento: c.segmento, estado: c.estado, email: c.email });
 
 const HERRAMIENTAS = [
@@ -77,7 +89,8 @@ const HERRAMIENTAS = [
     ejecutar: async (ctx, a) => {
       const n = exigir(a.numero_cuenta, "cuenta", "numero_cuenta");
       const lim = Math.min(Math.max(Number(a.limite) || 10, 1), 20);
-      return (await api(ctx, "cuentas", `/api/cuentas/${n}/movimientos`)).slice(0, lim).map(mov);
+      const { moneda } = await api(ctx, "cuentas", `/api/cuentas/${n}`);   // 404 si no es suya
+      return (await api(ctx, "cuentas", `/api/cuentas/${n}/movimientos`)).slice(0, lim).map(mov(moneda));
     },
   },
   {
@@ -147,4 +160,4 @@ function definiciones(lista) {
   }));
 }
 
-module.exports = { HERRAMIENTAS, paraUsuario, definiciones, ErrorArgumento };
+module.exports = { HERRAMIENTAS, paraUsuario, definiciones, ErrorArgumento, dinero };
