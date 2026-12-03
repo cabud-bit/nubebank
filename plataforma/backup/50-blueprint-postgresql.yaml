@@ -61,6 +61,17 @@ actions:
             - pipefail
             - -c
             - |
+              # --- Esperar a estar DENTRO del Service Mesh (fase 10) -----------
+              # En OpenShift istio-cni enrola el pod unos ms DESPUÉS de arrancar
+              # (no va en cadena con el CNI). Si conectamos antes, la conexión
+              # nace en claro y ztunnel la corta al capturar el pod: pg_dump
+              # falló así el 2026-12-03 ("server closed the connection").
+              # Señal fiable: ztunnel abre el 15008 (hex 3AA0) en NUESTRA red;
+              # se ve en /proc/net/tcp sin privilegios. Sin mesh: sigue a los 15 s.
+              for i in $(seq 1 15); do
+                grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && { echo "Dentro del mesh"; break; }
+                sleep 1
+              done
               export PGHOST="{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"
               RUTA="postgresql/{{ .StatefulSet.Namespace }}/{{ .StatefulSet.Name }}/{{ toDate "2006-01-02T15:04:05.999999999Z07:00" .Time | date "2006-01-02T15-04-05" }}.sql.gz"
               echo "Volcando $PGDATABASE de $PGHOST -> $RUTA"
@@ -115,6 +126,17 @@ actions:
             - pipefail
             - -c
             - |
+              # --- Esperar a estar DENTRO del Service Mesh (fase 10) -----------
+              # En OpenShift istio-cni enrola el pod unos ms DESPUÉS de arrancar
+              # (no va en cadena con el CNI). Si conectamos antes, la conexión
+              # nace en claro y ztunnel la corta al capturar el pod: pg_dump
+              # falló así el 2026-12-03 ("server closed the connection").
+              # Señal fiable: ztunnel abre el 15008 (hex 3AA0) en NUESTRA red;
+              # se ve en /proc/net/tcp sin privilegios. Sin mesh: sigue a los 15 s.
+              for i in $(seq 1 15); do
+                grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && { echo "Dentro del mesh"; break; }
+                sleep 1
+              done
               export PGHOST="{{ .StatefulSet.Name }}.{{ .StatefulSet.Namespace }}.svc"
               # Esperar a que la BD recién restaurada acepte conexiones.
               for i in $(seq 1 60); do pg_isready -q && break; sleep 5; done

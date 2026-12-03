@@ -90,7 +90,24 @@ certificados). Cumplen la regla de cumplimiento "toda namespace con NetworkPolic
 - [x] Operator, red, plano de control (istiod, istio-cni, ztunnel) `Healthy` — 2026-12-03
 - [x] NetworkPolicies: HBONE 15008 + sondas 169.254.7.127
 - [x] `nubebank-dev` enrolado; tráfico entre pods cifrado (verificado con tcpdump)
-- Nota: las BDs usan la SA `default` (identidad `.../sa/default`): darles SA propia antes de las AuthorizationPolicies
+- [x] Identidad propia para todo lo que habla en el mesh (antes `gateway` y las 4 BDs
+      compartían `.../sa/default`): SAs `gateway`, `postgresql-*`, `mongodb-clientes`, `backup-bd`
+- [x] Backups de Kasten dentro del mesh (ver abajo); backup completo OK por mTLS
+
+## Kasten y el mesh
+
+Los pods temporales de volcado (`KubeTask`) corren **en `nubebank-dev`**, así que entran al
+mesh solos: con STRICT no hace falta excepción. Identidad `backup-bd` (podOverride en los
+blueprints). NetworkPolicies `permitir-backup-a-*` abren también 15008.
+
+**Carrera al arrancar (encontrada 2026-12-03):** en OpenShift istio-cni no va en cadena con el
+CNI (`ChainedCNIPlugin: false`): enrola los pods nuevos unos ms *después* de arrancar. Los
+servicios tardan segundos en abrir su primera conexión y no lo notan; `pg_dump` conecta en
+<0,5 s, la conexión nace en claro y ztunnel la corta al capturar el pod
+(`server closed the connection unexpectedly`). Arreglo en los 4 scripts (volcar/restaurar):
+esperar a ver el puerto 15008 de ztunnel (hex `3AA0`, estado `0A` LISTEN) en `/proc/net/tcp`
+del propio pod — sin privilegios; sin mesh continúa a los 15 s.
+Cualquier Job/CronJob que conecte nada más arrancar necesita lo mismo (o reintentos).
 - [ ] mTLS STRICT + AuthorizationPolicy por identidad (decidir caso Kasten → BDs)
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali
