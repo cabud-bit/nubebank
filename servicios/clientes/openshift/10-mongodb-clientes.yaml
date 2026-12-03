@@ -48,6 +48,11 @@ spec:
         app.kubernetes.io/component: base-de-datos
         app.kubernetes.io/part-of: nubebank
     spec:
+      # Identidad propia (fase 10, mesh): spiffe://cluster.local/ns/nubebank-dev/sa/mongodb-clientes
+      # Con la SA 'default' todas las BDs compartían identidad y no se podían
+      # distinguir en las AuthorizationPolicies. Sin token de la API (no la usa).
+      serviceAccountName: mongodb-clientes
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true                # OpenShift asigna un UID aleatorio no-root
         seccompProfile:
@@ -100,3 +105,13 @@ spec:
     - name: mongodb
       port: 27017
       targetPort: 27017
+---
+# ServiceAccount propia de la base de datos (identidad en el mesh).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mongodb-clientes
+  labels:
+    app.kubernetes.io/name: mongodb-clientes
+    app.kubernetes.io/part-of: nubebank
+automountServiceAccountToken: false

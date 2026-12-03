@@ -160,3 +160,4 @@ spec:
               nubebank.io/rol: backup
       ports:
         - port: 27017
+        - port: 15008   # HBONE: el pod de backup corre en nubebank-dev, que está en el mesh

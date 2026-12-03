@@ -78,6 +78,11 @@ spec:
         app.kubernetes.io/component: base-de-datos
         app.kubernetes.io/part-of: nubebank
     spec:
+      # Identidad propia (fase 10, mesh): spiffe://cluster.local/ns/nubebank-dev/sa/postgresql-cuentas
+      # Con la SA 'default' todas las BDs compartían identidad y no se podían
+      # distinguir en las AuthorizationPolicies. Sin token de la API (no la usa).
+      serviceAccountName: postgresql-cuentas
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -137,3 +142,13 @@ spec:
         resources:
           requests:
             storage: 5Gi
+---
+# ServiceAccount propia de la base de datos (identidad en el mesh).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgresql-cuentas
+  labels:
+    app.kubernetes.io/name: postgresql-cuentas
+    app.kubernetes.io/part-of: nubebank
+automountServiceAccountToken: false
