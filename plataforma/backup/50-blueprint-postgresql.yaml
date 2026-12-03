@@ -40,6 +40,8 @@ actions:
             nubebank.io/rol: backup            # lo usa la NetworkPolicy de abajo
           # La contraseña entra por secretKeyRef: NO queda escrita en el pod.
           podOverride:
+            serviceAccountName: backup-bd        # identidad en el mesh (fase 10)
+            automountServiceAccountToken: false
             containers:
               - name: container
                 # La etiqueta se reutiliza al reconstruir: sin esto el nodo usaría la copia en caché.
@@ -92,6 +94,8 @@ actions:
           podLabels:
             nubebank.io/rol: backup
           podOverride:
+            serviceAccountName: backup-bd        # identidad en el mesh (fase 10)
+            automountServiceAccountToken: false
             containers:
               - name: container
                 # La etiqueta se reutiliza al reconstruir: sin esto el nodo usaría la copia en caché.

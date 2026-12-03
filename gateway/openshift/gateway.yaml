@@ -191,6 +191,8 @@ spec:
       annotations:
         config-version: "6"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
+      serviceAccountName: gateway            # identidad propia en el mesh (fase 10)
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile: { type: RuntimeDefault }
