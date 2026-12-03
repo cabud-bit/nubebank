@@ -21,6 +21,12 @@
 # transparency.enabled false: NO publicar en el registro de transparencia público
 # (Rekor de sigstore.dev): un banco no anuncia en Internet qué software construye.
 spec:
+  # Fase 10 (2026-12-03): que el operator NO cree en cada proyecto la SA
+  # "pipeline" con rol edit + SCC propia. El pipeline usa ci-nubebank, con
+  # mínimo privilegio (plataforma/cicd/10-pipeline.yaml). Al activarlo el
+  # operator retiró él mismo los RoleBindings existentes (la SA queda, sin permisos).
+  params:
+    - { name: createRbacResource, value: "false" }
   chain:
     disabled: false
     generateSigningSecret: true

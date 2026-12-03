@@ -218,8 +218,15 @@ token, exec). Reales: rollout de cuentas, Job de backup, backup de Kasten → OK
 **Lo que NO cubre (riesgos residuales):**
 - Argo CD y Kasten tienen permisos de clúster → pasan como administradores. Sus namespaces son
   las joyas de la corona.
-- `pipeline` tiene el rol `edit` en `nubebank-dev`: puede **leer Secrets** (contraseñas de BD
-  sincronizadas desde Vault). Siguiente paso: RBAC mínimo para CI.
+- ~~`pipeline` tiene el rol `edit`~~ **Resuelto (2026-12-03):** CI usa la SA `ci-nubebank`
+  (`plataforma/cicd/10-pipeline.yaml`): solo builds, `oc tag`, rollout/annotate de los 5
+  Deployments y push al registry del proyecto (Tekton Chains sube la firma con esa SA: sin él,
+  firma fallida → `SignatureValidationFailed`, visto al probar). Sin Secrets, pods ni exec. El
+  operator ya no da `edit` a la SA `pipeline` (`createRbacResource: false` en
+  `plataforma/cicd/30-tekton-chains.yaml`; retiró él mismo los RoleBindings). Corre con
+  `restricted-v2` (antes `pipelines-scc`).
+- La matriz `probar-admision.sh` usa como atacante un usuario con rol `edit` temporal: lo que
+  tendría un desarrollador o un alumno. La política debe frenarlo aunque el RBAC le deje.
 
 ## Kasten y el mesh
 
@@ -238,6 +245,6 @@ Cualquier Job/CronJob que conecte nada más arrancar necesita lo mismo (o reinte
 - [x] Métricas en puerto aparte (9464) + mTLS STRICT en `nubebank-dev` — 2026-12-03
 - [x] AuthorizationPolicy por identidad (L4, denegar por defecto) — 2026-12-03
 - [x] Control de admisión: quién puede actuar como cada identidad (VAP) — 2026-12-03
-- [ ] RBAC mínimo para la SA `pipeline` (hoy `edit`: lee Secrets)
+- [x] RBAC mínimo para CI: SA `ci-nubebank`; `pipeline` sin permisos — 2026-12-03
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali
