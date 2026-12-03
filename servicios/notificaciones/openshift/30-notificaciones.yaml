@@ -38,6 +38,8 @@ spec:
         - name: notificaciones
           image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones:latest
           ports: [{ containerPort: 8080, name: http }, { containerPort: 9464, name: metricas }]   # métricas aparte (fase 10)
+          envFrom:
+            - configMapRef: { name: nubebank-entorno }   # URL pública / emisor OIDC de ESTE clúster (lo crea herramientas/instalar.sh)
           env:
             - { name: KAFKA_BOOTSTRAP, value: "nubebank-kafka-bootstrap.nubebank-eventos.svc:9092" }
             - { name: KAFKA_TOPIC, value: transferencias.eventos }

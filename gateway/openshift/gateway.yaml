@@ -3,7 +3,7 @@
 # =====================================================================
 # Punto de entrada ÚNICO para los clientes (web, app móvil, partners):
 #
-#   https://api-nubebank-dev.apps-crc.testing
+#   https://api-nubebank-dev.<dominio del clúster>
 #      /api/clientes/*        -> servicio clientes
 #      /api/cuentas/*         -> servicio cuentas
 #      /api/transferencias/*  -> servicio transferencias

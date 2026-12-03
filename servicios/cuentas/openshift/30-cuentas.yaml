@@ -65,6 +65,7 @@ spec:
             - containerPort: 9464      # métricas, aparte de la API (fase 10, mesh STRICT)
               name: metricas
           envFrom:
+            - configMapRef: { name: nubebank-entorno }   # URL pública / emisor OIDC de ESTE clúster (lo crea herramientas/instalar.sh)
             - configMapRef: { name: cuentas-config }
           env:
             - name: PGUSER
@@ -123,5 +124,5 @@ spec:
       targetPort: metricas
 ---
 # (Fase 4) Sin Route propia: se accede SOLO a través del API Gateway.
-#   API:          https://api-nubebank-dev.apps-crc.testing/api/cuentas
-#   Back-office:  https://api-nubebank-dev.apps-crc.testing/backoffice/cuentas/
+#   API:          https://api-nubebank-dev.<dominio del clúster>/api/cuentas
+#   Back-office:  https://api-nubebank-dev.<dominio del clúster>/backoffice/cuentas/

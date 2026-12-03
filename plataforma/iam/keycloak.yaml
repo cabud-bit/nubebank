@@ -8,7 +8,7 @@
 # - Keycloak emite tokens JWT firmados; cada servicio verifica la firma
 #   con las claves públicas de Keycloak (JWKS) sin tener que llamarlo
 #   en cada petición.
-# - Se publica a través del gateway en https://api-nubebank-dev.apps-crc.testing/auth
+# - Se publica a través del gateway en https://api-nubebank-dev.<dominio del clúster>/auth
 #   (mismo dominio que la app: sin CORS y un solo certificado).
 #   La consola de administración NO se publica: solo por port-forward.
 #
@@ -81,7 +81,6 @@ spec:
             - { name: KC_HTTP_ENABLED, value: "true" }
             - { name: KC_HTTP_RELATIVE_PATH, value: /auth }
             # URL pública: es el "issuer" (iss) que llevarán los tokens.
-            - { name: KC_HOSTNAME, value: "https://api-nubebank-dev.apps-crc.testing/auth" }
             # Consola de administración solo en localhost (vía port-forward).
             - { name: KC_HOSTNAME_ADMIN, value: "http://localhost:8180/auth" }
             # Los servicios hablan con Keycloak por la red interna.
@@ -94,6 +93,9 @@ spec:
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: keycloak-admin, key: password } }
           envFrom:
+            # KC_HOSTNAME (URL pública de ESTE clúster) y URL_PUBLICA (redirect URIs del
+            # realm). Lo crea herramientas/instalar.sh leyendo el dominio del clúster.
+            - configMapRef: { name: nubebank-entorno }
             # Rellena los ${PLACEHOLDERS} del realm al importarlo.
             - secretRef: { name: keycloak-realm-secretos }
           securityContext:

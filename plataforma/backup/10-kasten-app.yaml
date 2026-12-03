@@ -16,7 +16,7 @@
 #
 # Aplicar a mano (como aplicaciones.yaml), después de 00-permisos-argocd.yaml:
 #   oc apply -f plataforma/backup/10-kasten-app.yaml
-# Panel: https://k10-route-kasten-io.apps-crc.testing/k10/
+# Panel: https://k10-route-kasten-io.<dominio del clúster>/k10/
 # Entrar con el token de tu usuario (cluster-admin o grupo k10:admins):  oc whoami -t
 apiVersion: argoproj.io/v1alpha1
 kind: Application

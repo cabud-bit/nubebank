@@ -27,7 +27,7 @@ metadata:
 rules:
   - apiGroups: [tekton.dev]
     resources: [pipelineruns]
-    verbs: [create, list]
+    verbs: [create, list, patch]     # patch: arrancar el siguiente de la cola
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [ci-estado]      # solo SU ConfigMap, ningún otro
@@ -98,7 +98,27 @@ data:
       return r.status === 404 ? null : r.json();
     };
 
-    (async () => {
+    // COLA: los PipelineRuns se crean "pendientes" (Tekton no los ejecuta) y se
+    // arrancan DE UNO EN UNO. Varios a la vez agotaban la cuota de CPU del
+    // proyecto y los builds se cancelaban (2026-12-03); en el perfil de alumno,
+    // con menos CPU, sería peor. Cada pasada del CronJob (2 min) arranca el más
+    // antiguo si no hay ninguno corriendo.
+    const avanzarCola = async () => {
+      const lista = await k8s("GET", `/apis/tekton.dev/v1/namespaces/${NS}/pipelineruns?labelSelector=nubebank.io%2Fservicio`);
+      const items = lista?.items || [];
+      const pendientes = items.filter((p) => p.spec.status === "PipelineRunPending")
+        .sort((a, b) => a.metadata.creationTimestamp.localeCompare(b.metadata.creationTimestamp));
+      const corriendo = items.filter((p) => p.spec.status !== "PipelineRunPending" && !p.status?.completionTime);
+      if (corriendo.length || !pendientes.length) {
+        if (pendientes.length) console.log(`Cola: ${pendientes.length} pendiente(s); esperando a ${corriendo.map((p) => p.metadata.name).join(", ")}`);
+        return;
+      }
+      const sig = pendientes[0].metadata.name;
+      await k8s("PATCH", `/apis/tekton.dev/v1/namespaces/${NS}/pipelineruns/${sig}`, { spec: { status: null } }, "application/merge-patch+json");
+      console.log(`Cola: arranca ${sig} (quedan ${pendientes.length - 1})`);
+    };
+
+    const sondear = async () => {
       const ultimo = (await gh(`/commits/${RAMA}`)).sha;
       const cm = await k8s("GET", `/api/v1/namespaces/${NS}/configmaps/ci-estado`);
       const procesado = cm?.data?.ultimoCommit;
@@ -122,15 +142,21 @@ data:
           apiVersion: "tekton.dev/v1", kind: "PipelineRun",
           metadata: { generateName: `ci-${servicio}-`, labels: { "nubebank.io/servicio": servicio, "nubebank.io/commit": ultimo.slice(0, 8) } },
           spec: {
+            status: "PipelineRunPending",       // a la cola: lo arranca avanzarCola()
             pipelineRef: { name: "nubebank-ci" },
             taskRunTemplate: { serviceAccountName: "ci-nubebank" },
             params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }],
             workspaces: [{ name: "fuente", emptyDir: {} }],
           },
         });
-        console.log(`  -> PipelineRun ${pr.metadata.name}`);
+        console.log(`  -> PipelineRun ${pr.metadata.name} (en cola)`);
       }
       await guardar(ultimo);   // se marca como procesado solo si todo lo anterior funcionó
+    };
+
+    (async () => {
+      await sondear();
+      await avanzarCola();
     })().catch((e) => {
       // "fetch failed" no dice nada: la causa real (DNS, timeout, TLS...) viene en e.cause.
       const causa = e.cause ? ` (causa: ${e.cause.code || ""} ${e.cause.message || e.cause})` : "";

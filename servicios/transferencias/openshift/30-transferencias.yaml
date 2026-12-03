@@ -66,6 +66,7 @@ spec:
             - containerPort: 9464      # métricas, aparte de la API (fase 10, mesh STRICT)
               name: metricas
           envFrom:
+            - configMapRef: { name: nubebank-entorno }   # URL pública / emisor OIDC de ESTE clúster (lo crea herramientas/instalar.sh)
             - configMapRef: { name: transferencias-config }
           env:
             - name: PGUSER

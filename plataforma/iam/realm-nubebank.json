@@ -27,11 +27,11 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
-      "redirectUris": ["https://api-nubebank-dev.apps-crc.testing/*"],
-      "webOrigins": ["https://api-nubebank-dev.apps-crc.testing"],
+      "redirectUris": ["${URL_PUBLICA}/*"],
+      "webOrigins": ["${URL_PUBLICA}"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://api-nubebank-dev.apps-crc.testing/*"
+        "post.logout.redirect.uris": "${URL_PUBLICA}/*"
       },
       "protocolMappers": [
         {

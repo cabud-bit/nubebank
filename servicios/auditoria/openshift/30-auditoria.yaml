@@ -42,6 +42,8 @@ spec:
         - name: auditoria
           image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria:latest
           ports: [{ containerPort: 8080, name: http }, { containerPort: 9464, name: metricas }]   # métricas aparte (fase 10)
+          envFrom:
+            - configMapRef: { name: nubebank-entorno }   # URL pública / emisor OIDC de ESTE clúster (lo crea herramientas/instalar.sh)
           env:
             - { name: PGHOST, value: postgresql-auditoria }
             - name: PGUSER
