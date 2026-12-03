@@ -14,6 +14,11 @@
 #   cuentas, backup-cuentas ──► postgresql-cuentas
 #   transferencias ──► postgresql-transferencias
 #
+# Service Mesh ambient (fase 10): entre pods enrolados el tráfico NO llega al
+# puerto de la app sino al 15008 (HBONE: túnel mTLS de ztunnel). Por eso cada
+# regla entre pods del mesh abre también 15008, con los MISMOS orígenes: la
+# NetworkPolicy sigue filtrando quién, el mesh añade identidad y cifrado.
+#
 # (Solo controlamos INGRESS. Controlar también EGRESS —a dónde puede salir
 #  cada pod, p. ej. que nadie hable con Internet— es el siguiente nivel.)
 # Las sondas (probes) del kubelet no se ven afectadas.
@@ -44,7 +49,7 @@ spec:
             matchLabels: { policy-group.network.openshift.io/ingress: "" }
         - namespaceSelector:          # en CRC el router corre en la red del host
             matchLabels: { policy-group.network.openshift.io/host-network: "" }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }]   # el router NO está en el mesh: llega en claro, sin 15008
 ---
 # 3) Clientes: desde el gateway y desde cuentas
 apiVersion: networking.k8s.io/v1
@@ -60,7 +65,7 @@ spec:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
         - podSelector: { matchLabels: { app.kubernetes.io/name: cuentas } }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 # 4) Cuentas: desde el gateway y desde transferencias
 apiVersion: networking.k8s.io/v1
@@ -76,7 +81,7 @@ spec:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
         - podSelector: { matchLabels: { app.kubernetes.io/name: transferencias } }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 # 5) Transferencias: solo desde el gateway
 apiVersion: networking.k8s.io/v1
@@ -91,7 +96,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 # 6) Bases de datos: cada una SOLO desde su servicio dueño
 apiVersion: networking.k8s.io/v1
@@ -106,7 +111,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: clientes } }
-      ports: [{ port: 27017, protocol: TCP }]
+      ports: [{ port: 27017, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -121,7 +126,7 @@ spec:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: cuentas } }
         - podSelector: { matchLabels: { app.kubernetes.io/name: backup-cuentas } }
-      ports: [{ port: 5432, protocol: TCP }]
+      ports: [{ port: 5432, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -135,7 +140,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: transferencias } }
-      ports: [{ port: 5432, protocol: TCP }]
+      ports: [{ port: 5432, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 # 6b) Fase 5: Auditoría y Notificaciones reciben tráfico solo del gateway.
 #     (Su conexión a Kafka es de SALIDA; la entrada a Kafka la controla la
@@ -153,7 +158,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -167,7 +172,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: auditoria } }
-      ports: [{ port: 5432, protocol: TCP }]
+      ports: [{ port: 5432, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
 # 7) Keycloak (otro proyecto): solo desde el gateway (login) y los servicios (JWKS/tokens)
 apiVersion: networking.k8s.io/v1
@@ -197,4 +202,4 @@ spec:
               - key: app.kubernetes.io/name
                 operator: In
                 values: [gateway, clientes, cuentas, transferencias, auditoria, notificaciones]
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
