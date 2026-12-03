@@ -1,0 +1,74 @@
+# =====================================================================
+#  NetworkPolicies de los namespaces del plano de control del mesh
+# =====================================================================
+# Mismo criterio que en el banco: denegar toda entrada y abrir solo lo
+# necesario. (También lo exige el Compliance Operator: "toda namespace
+# con NetworkPolicy", regla de PCI-DSS.)
+#
+# Quién necesita entrar:
+#   istiod  15012  xDS + CA: ztunnel pide aquí la configuración y los
+#                  certificados de identidad de los pods.
+#                  (Cuando haya waypoints, también desde sus namespaces.)
+#   istiod  15017  webhooks de validación: los llama la API de Kubernetes
+#                  (en CRC corre en la red del host).
+#   ztunnel, istio-cni: no reciben conexiones (hablan con istiod hacia
+#                  FUERA y entre ellos por un socket Unix del nodo).
+# Las sondas del kubelet a estos pods llegan desde el nodo y OVN las permite
+# (estos namespaces NO están enrolados en ambient: no hay traducción a
+# 169.254.7.127).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: istio-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-ztunnel-a-istiod
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels: { app: istiod }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ztunnel }
+      ports: [{ port: 15012, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-api-a-webhooks-istiod
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels: { app: istiod }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { policy-group.network.openshift.io/host-network: "" }
+      ports: [{ port: 15017, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: ztunnel
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: istio-cni
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
