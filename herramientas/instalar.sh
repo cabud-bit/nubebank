@@ -10,6 +10,15 @@
 #   --perfil alumno|completo   alumno (por defecto en un clúster nuevo): 1 réplica,
 #                              para CRC con ~20 GB. Se recuerda en el clúster.
 #   --repo <url>               tu repositorio en GitHub (por defecto: git remote origin)
+#   --sin kasten,cumplimiento,monitoreo
+#                              piezas opcionales que NO se instalan ("-": ninguna
+#                              omitida, el defecto). Se recuerda en el clúster.
+#   --admin-argo <usuario>     usuario de la consola que administra Argo CD
+#                              (por defecto kubeadmin, el de CRC)
+#
+# En CRC (portátil de 32 GB), antes de "crc start":
+#   crc config set memory 20480; crc config set cpus 8; crc config set disk-size 100
+#   crc config set enable-cluster-monitoring true     # salvo --sin monitoreo
 #
 # Reglas de diseño (ver REPETIBILIDAD.md):
 #   - IDEMPOTENTE: se puede repetir cuantas veces se quiera; lo que ya está, se deja.
@@ -29,6 +38,34 @@ asegurar_ns() { oc get ns "$1" >/dev/null 2>&1 || oc create ns "$1" >/dev/null; 
 
 # Valor guardado en el ConfigMap nubebank-entorno (vacío si no existe).
 entorno() { oc get cm nubebank-entorno -n nubebank-dev -o jsonpath="{.data.$1}" 2>/dev/null || true; }
+
+# Piezas opcionales (--sin kasten,cumplimiento,monitoreo). Se recuerdan en el
+# clúster (SIN en nubebank-entorno) como el perfil.
+pieza() { case ",$(entorno SIN)," in *",$1,"*) return 1;; *) return 0;; esac; }
+
+# Repite un comando hasta que funcione (o se acabe el tiempo).
+#   esperar "descripción" segundos comando...
+esperar() {
+  local que="$1" max="$2" t=0; shift 2
+  until "$@" >/dev/null 2>&1; do
+    t=$((t + 5)); [ "$t" -le "$max" ] || falla "tiempo agotado esperando: $que"
+    sleep 5
+  done
+  ok "$que"
+}
+
+# oc apply con reintentos: si el fichero trae un tipo cuyo CRD aún no existe
+# (lo instala un operator que está arrancando), se reintenta hasta 10 min.
+aplicar() {
+  local f
+  for f in "$@"; do esperar "$f" 600 oc apply -f "$f"; done
+}
+
+# Espera a que el operator de una Subscription esté instalado (CSV Succeeded).
+csv_listo() { # suscripcion namespace
+  local csv; csv=$(oc get subscription.operators.coreos.com "$1" -n "$2" -o jsonpath='{.status.installedCSV}' 2>/dev/null)
+  [ -n "$csv" ] && [ "$(oc get csv "$csv" -n "$2" -o jsonpath='{.status.phase}' 2>/dev/null)" = Succeeded ]
+}
 
 # Aplica una PLANTILLA del repo rellenando ${REPO_GIT} y ${COMPONENTES} con los
 # valores de ESTE clúster (guardados por la fase "entorno"), más los VAR=valor
@@ -66,10 +103,13 @@ repo_git() {
 
 fase_entorno() {
   log "Entorno del clúster"
-  local dominio url git gh perfil
+  local dominio url git gh perfil sin p
   # Perfil: el de la opción, o el que ya tenía el clúster, o "alumno" si es nuevo.
   perfil="${PERFIL:-$(entorno PERFIL)}"; perfil="${perfil:-alumno}"
   case "$perfil" in alumno|completo) ;; *) falla "perfil desconocido: $perfil (alumno | completo)";; esac
+  # Piezas omitidas: las de --sin, o las que ya tenía el clúster ("-" = ninguna).
+  sin="${SIN:-$(entorno SIN)}"; sin="${sin:--}"
+  for p in ${sin//,/ }; do case "$p" in -|kasten|cumplimiento|monitoreo) ;; *) falla "pieza desconocida en --sin: $p (kasten, cumplimiento, monitoreo)";; esac; done
   dominio=$(oc get ingresses.config cluster -o jsonpath='{.spec.domain}')
   [ -n "$dominio" ] || falla "no pude leer el dominio del clúster (ingresses.config/cluster)"
   url="https://api-nubebank-dev.${dominio}"
@@ -80,13 +120,14 @@ fase_entorno() {
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=OIDC_ISSUER="$url/auth/realms/nubebank" \
     --from-literal=REPO_GIT="$git" \
-    --from-literal=REPO_GITHUB="$gh"     --from-literal=PERFIL="$perfil" | oc apply -f - >/dev/null
+    --from-literal=REPO_GITHUB="$gh"     --from-literal=PERFIL="$perfil"     --from-literal=SIN="$sin" | oc apply -f - >/dev/null
   oc create configmap nubebank-entorno -n nubebank-iam --dry-run=client -o yaml \
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=KC_HOSTNAME="$url/auth" | oc apply -f - >/dev/null
   ok "dominio $dominio -> $url"
   ok "repositorio $git"
   ok "perfil $perfil"
+  [ "$sin" = - ] && ok "piezas opcionales: todas" || ok "piezas omitidas: $sin"
 }
 
 # ---------------------------------------------------------------------
@@ -96,10 +137,13 @@ fase_aplicaciones() {
   log "Applications de Argo CD"
   aplicar_plantilla plataforma/gitops/aplicaciones.yaml
   aplicar_plantilla plataforma/mesh/10-mesh-app.yaml
+  aplicar plataforma/seguridad/10-vault-app.yaml
+  pieza kasten && aplicar plataforma/backup/10-kasten-app.yaml
+  return 0
 }
 
 # ---------------------------------------------------------------------
-# Fase "vault": desplegar, inicializar, abrir, configurar y CARGAR secretos
+# Fase "vault_inicializar": inicializar, abrir, configurar y CARGAR secretos
 # ---------------------------------------------------------------------
 # Las llaves y contraseñas de ESTE clúster se guardan en $SECRETOS (por defecto
 # ../secretos, junto al clon: FUERA del repositorio). Nunca se imprimen.
@@ -220,7 +264,7 @@ fase_vault_inicializar() {
   log "Vault: ya inicializado"
   vault_abrir
   [ -f "$llaves" ] && raiz=$(sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "$llaves")
-  if [ ! -f "$SECRETOS/vault-operador.json" ] && [ -n "$raiz" ] && [ "$raiz" != REVOCADO ]; then
+  if [ ! -f "$SECRETOS/vault-operador.json" ] && [ -n "$raiz" ] && [ "${raiz#REVOCADO}" = "$raiz" ]; then
     log "Vault: instalación interrumpida -> se reanuda con el token raíz"
     vault_bootstrap "$raiz"
     return
@@ -232,7 +276,7 @@ fase_vault_inicializar() {
   # Si una instalación anterior se cortó entre crear el operador y revocar el
   # raíz, el raíz seguiría vivo en el fichero de llaves: se revoca ahora.
   # (Encontrado al probar una instalación interrumpida, 2026-12-03.)
-  if [ -n "$raiz" ] && [ "$raiz" != REVOCADO ]; then
+  if [ -n "$raiz" ] && [ "${raiz#REVOCADO}" = "$raiz" ]; then
     vexec "$raiz" "vault token revoke -self >/dev/null" </dev/null 2>/dev/null || true
     sed -i 's/"root_token": *"[^"]*"/"root_token": "REVOCADO"/' "$llaves"
     ok "token raíz de una instalación interrumpida: REVOCADO"
@@ -256,7 +300,242 @@ fase_firmas() {
   aplicar_plantilla plataforma/seguridad/40-politica-imagenes-firmadas.yaml "CLAVE_FIRMA_B64=$pub"
 }
 
-FASES_TODAS=(entorno aplicaciones firmas)
+# ---------------------------------------------------------------------
+# Fase "operadores": los operators de OperatorHub, esperando a que estén listos
+# ---------------------------------------------------------------------
+fase_operadores() {
+  log "Operators"
+  local f
+  local ficheros=(plataforma/cicd/00-operators.yaml plataforma/eventos/00-operator.yaml
+                  plataforma/mesh/00-operator-service-mesh.yaml plataforma/seguridad/00-operator-external-secrets.yaml)
+  pieza cumplimiento && ficheros+=(plataforma/cumplimiento/00-operator-compliance.yaml)
+  # Primera pasada: crea las Subscriptions (algún objeto puede fallar porque su
+  # CRD aún no existe: ExternalSecretsConfig; la segunda pasada lo completa).
+  for f in "${ficheros[@]}"; do oc apply -f "$f" >/dev/null 2>&1 || true; done
+  esperar "OpenShift Pipelines"   900 csv_listo openshift-pipelines-operator-rh openshift-operators
+  esperar "OpenShift GitOps"      900 csv_listo openshift-gitops-operator openshift-operators
+  esperar "Streams for Kafka"     900 csv_listo amq-streams openshift-operators
+  esperar "Service Mesh 3"        900 csv_listo servicemeshoperator3 openshift-operators
+  esperar "External Secrets"      900 csv_listo openshift-external-secrets-operator external-secrets-operator
+  pieza cumplimiento && esperar "Compliance" 900 csv_listo compliance-operator openshift-compliance
+  aplicar "${ficheros[@]}"
+}
+
+# ---------------------------------------------------------------------
+# Fase "cluster": configuración de CLÚSTER (no la gestiona Argo CD)
+# ---------------------------------------------------------------------
+fase_cluster() {
+  log "Configuración del clúster"
+  # Red OVN en modo local gateway: obligatorio para el mesh ambient (sondas).
+  # Cambiarlo reinicia la red de los nodos (~1 min): solo si hace falta.
+  if [ "$(oc get network.operator cluster -o jsonpath='{.spec.defaultNetwork.ovnKubernetesConfig.gatewayConfig.routingViaHost}')" != true ]; then
+    oc patch network.operator cluster --type=merge \
+      -p '{"spec":{"defaultNetwork":{"ovnKubernetesConfig":{"gatewayConfig":{"routingViaHost":true}}}}}' >/dev/null
+    sleep 30
+    esperar "red OVN con routingViaHost (reinicio de ovnkube)" 900 \
+      oc wait co/network --for=condition=Progressing=False --timeout=10s
+  else
+    ok "red OVN con routingViaHost (ya estaba)"
+  fi
+  # Tekton Chains (firma) + sin RBAC automático para la SA "pipeline".
+  esperar "TektonConfig" 600 oc get tektonconfig config
+  oc patch tektonconfig config --type merge --patch-file plataforma/cicd/30-tekton-chains.yaml >/dev/null
+  ok "Tekton Chains y createRbacResource=false"
+  # Argo CD: recursos ajustados (cabe en un portátil).
+  esperar "instancia de Argo CD" 600 oc get argocd openshift-gitops -n openshift-gitops
+  oc patch argocd openshift-gitops -n openshift-gitops --type merge --patch-file plataforma/gitops/10-argocd-recursos.yaml >/dev/null
+  ok "Argo CD: requests/limits"
+  aplicar plataforma/cicd/05-plugins-consola.yaml
+  # Acceso de administrador a Argo CD: AÑADIR al grupo (no reemplazar a quien ya esté).
+  oc get group cluster-admins >/dev/null 2>&1 || oc adm groups new cluster-admins >/dev/null
+  oc adm groups add-users cluster-admins "${ADMIN_ARGO:-kubeadmin}" >/dev/null
+  ok "grupo cluster-admins (Argo CD): ${ADMIN_ARGO:-kubeadmin}"
+  if pieza monitoreo; then
+    oc get prometheus k8s -n openshift-monitoring >/dev/null 2>&1 || falla \
+      "el monitoreo del clúster está apagado. En CRC: crc stop; crc config set enable-cluster-monitoring true; crc start (o --sin monitoreo)"
+    local actual
+    actual=$(oc get cm cluster-monitoring-config -n openshift-monitoring -o jsonpath='{.data.config\.yaml}' 2>/dev/null || true)
+    if [ -z "$actual" ]; then
+      aplicar plataforma/observabilidad/00-monitoreo-usuarios.yaml
+    elif grep -q 'enableUserWorkload: *true' <<<"$actual"; then
+      ok "monitoreo de aplicaciones (ya estaba)"
+    else
+      falla "cluster-monitoring-config ya tiene otra configuración: añade 'enableUserWorkload: true' a mano (no la piso)"
+    fi
+    aplicar plataforma/observabilidad/40-dashboard.yaml
+  fi
+}
+
+# ---------------------------------------------------------------------
+# Fase "permisos_argo": lo que Argo CD no puede darse a sí mismo
+# ---------------------------------------------------------------------
+fase_permisos_argo() {
+  log "Permisos de Argo CD"
+  aplicar plataforma/mesh/05-permisos-argocd.yaml
+  pieza kasten && aplicar plataforma/backup/00-permisos-argocd.yaml
+  return 0
+}
+
+# ---------------------------------------------------------------------
+# Fase "proyecto": namespaces del banco (con cuota) y realm de Keycloak
+# ---------------------------------------------------------------------
+fase_proyecto() {
+  log "Proyectos"
+  aplicar plataforma/01-proyecto-dev.yaml
+  # iam y eventos los rellena Argo CD, que necesita la etiqueta managed-by ANTES.
+  local ns
+  for ns in nubebank-iam nubebank-eventos; do
+    asegurar_ns "$ns"
+    oc label ns "$ns" banco=nubebank entorno=dev argocd.argoproj.io/managed-by=openshift-gitops --overwrite >/dev/null
+    ok "$ns"
+  done
+  # Keycloak importa el realm al arrancar (solo si no existe todavía).
+  oc create configmap keycloak-realm -n nubebank-iam --dry-run=client -o yaml \
+    --from-file=realm-nubebank.json=plataforma/iam/realm-nubebank.json | oc apply -f - >/dev/null
+  ok "ConfigMap keycloak-realm"
+}
+
+# ---------------------------------------------------------------------
+# Fase "vault": desplegar Vault, inicializarlo y conectar los SecretStores
+# ---------------------------------------------------------------------
+vault_arrancado() { [ "$(oc get pod "$VAULT_POD" -n "$VAULT_NS" -o jsonpath='{.status.containerStatuses[0].started}' 2>/dev/null)" = true ]; }
+fase_vault() {
+  log "Vault"
+  esperar "namespace $VAULT_NS (Application vault)" 600 oc get ns "$VAULT_NS"
+  aplicar plataforma/seguridad/15-vault-networkpolicy.yaml
+  esperar "pod $VAULT_POD arrancado (sellado hasta inicializarlo)" 900 vault_arrancado
+  fase_vault_inicializar
+  log "SecretStores (External Secrets -> Vault)"
+  aplicar plataforma/seguridad/30-secretstore-nubebank-dev.yaml \
+          plataforma/seguridad/31-secretstore-nubebank-iam.yaml \
+          plataforma/seguridad/32-secretstore-nubebank-eventos.yaml
+  # Que los ExternalSecrets lean YA (no al siguiente intervalo de refresco).
+  local ns
+  for ns in nubebank-dev nubebank-iam nubebank-eventos; do
+    oc annotate externalsecrets --all -n "$ns" force-sync="$(date +%s)" --overwrite >/dev/null 2>&1 || true
+  done
+  ok "ExternalSecrets: sincronización forzada"
+}
+
+# ---------------------------------------------------------------------
+# Fase "admision": quién puede actuar como un servicio del mesh
+# ---------------------------------------------------------------------
+fase_admision() {
+  log "Control de admisión"
+  aplicar plataforma/seguridad/50-admision-identidades.yaml
+}
+
+# ---------------------------------------------------------------------
+# Fase "imagenes": primera construcción de los 5 servicios
+# ---------------------------------------------------------------------
+# El disparador de CI solo construye lo que CAMBIA (la primera vez marca la línea
+# base y no construye nada). En un clúster nuevo no hay imágenes: se encolan aquí
+# (PipelineRunPending) y el disparador las lanza de una en una (cuota).
+fase_imagenes() {
+  log "Primeras imágenes"
+  esperar "Pipeline nubebank-ci (Argo CD)" 900 oc get pipeline nubebank-ci -n nubebank-dev
+  local s repo; repo=$(entorno REPO_GIT)
+  for s in clientes cuentas transferencias auditoria notificaciones; do
+    if oc get istag "$s:latest" -n nubebank-dev >/dev/null 2>&1; then
+      ok "$s (imagen ya construida)"; continue
+    fi
+    if oc get pipelinerun -n nubebank-dev -l "nubebank.io/servicio=$s" \
+         -o custom-columns=FIN:.status.completionTime --no-headers 2>/dev/null | grep -q '<none>'; then
+      ok "$s (ya en cola)"; continue
+    fi
+    oc create -f - >/dev/null <<PR
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: ci-$s-
+  namespace: nubebank-dev
+  labels: { nubebank.io/servicio: $s, nubebank.io/origen: instalador }
+spec:
+  status: PipelineRunPending
+  pipelineRef: { name: nubebank-ci }
+  taskRunTemplate: { serviceAccountName: ci-nubebank }
+  params:
+    - { name: servicio, value: $s }
+    - { name: revision, value: main }
+    - { name: repositorio, value: "$repo" }
+  workspaces:
+    - { name: fuente, emptyDir: {} }
+PR
+    ok "$s (encolada; el disparador la lanza)"
+  done
+}
+
+# ---------------------------------------------------------------------
+# Fase "kasten" (opcional): backup con Kasten K10 a un S3 propio inmutable
+# ---------------------------------------------------------------------
+s3() { # metodo ruta [cabeceras...] -> código HTTP
+  local m="$1" r="$2"; shift 2
+  if [ "$m" = HEAD ]; then set -- --head "$@"; else set -- -X "$m" "$@"; fi   # (-X HEAD esperaría un cuerpo)
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 --aws-sigv4 "aws:amz:us-east-1:s3" \
+    --user "$S3_AK:$S3_SK" "$@" "http://127.0.0.1:17070$r"
+}
+fase_kasten() {
+  pieza kasten || { log "Kasten: omitido (--sin kasten)"; return 0; }
+  log "Kasten: almacén S3"
+  asegurar_ns nubebank-almacen
+  # Credenciales del almacén: generadas UNA vez por clúster; Kasten usa las mismas.
+  if ! oc get secret almacen-s3-credenciales -n nubebank-almacen >/dev/null 2>&1; then
+    oc create secret generic almacen-s3-credenciales -n nubebank-almacen \
+      --from-literal=access-key="nubebank$(aleatoria 8 | tr 'A-Z' 'a-z')" --from-literal=secret-key="$(aleatoria 40)" >/dev/null
+    ok "credenciales S3 (generadas)"
+  fi
+  S3_AK=$(oc get secret almacen-s3-credenciales -n nubebank-almacen -o jsonpath='{.data.access-key}' | base64 -d)
+  S3_SK=$(oc get secret almacen-s3-credenciales -n nubebank-almacen -o jsonpath='{.data.secret-key}' | base64 -d)
+  aplicar plataforma/backup/20-almacen-s3.yaml
+  esperar "almacén S3 en marcha" 600 oc rollout status deploy/almacen-s3 -n nubebank-almacen --timeout=10s
+  # Bucket con Object Lock: solo se puede activar al CREARLO.
+  oc port-forward -n nubebank-almacen svc/almacen-s3 17070:7070 >/dev/null 2>&1 &
+  local pf=$! codigo
+  esperar "túnel al almacén" 60 curl -s -o /dev/null http://127.0.0.1:17070/
+  codigo=$(s3 HEAD /nubebank-backups)
+  if [ "$codigo" = 200 ]; then
+    ok "bucket nubebank-backups (ya existía)"
+  else
+    codigo=$(s3 PUT /nubebank-backups -H "x-amz-bucket-object-lock-enabled: true")
+    [ "$codigo" = 200 ] || { kill "$pf" 2>/dev/null; falla "no pude crear el bucket (HTTP $codigo)"; }
+    ok "bucket nubebank-backups con Object Lock (creado)"
+  fi
+  kill "$pf" 2>/dev/null || true
+
+  log "Kasten: K10 y políticas"
+  esperar "namespace kasten-io (Application kasten)" 900 oc get ns kasten-io
+  oc create secret generic k10-almacen-s3 -n kasten-io --type=secrets.kanister.io/aws --dry-run=client -o yaml \
+    --from-literal=aws_access_key_id="$S3_AK" --from-literal=aws_secret_access_key="$S3_SK" | oc apply -f - >/dev/null
+  ok "Secret k10-almacen-s3"
+  aplicar plataforma/backup/25-script-bloqueo.yaml plataforma/backup/30-herramientas-postgresql.yaml \
+          plataforma/backup/35-herramientas-mongodb.yaml
+  local b
+  for b in herramientas-backup-postgresql herramientas-backup-mongodb; do
+    # Ya construida alguna vez (lastVersion > 0): no se repite.
+    if [ "$(oc get bc "$b" -n nubebank-dev -o jsonpath='{.status.lastVersion}' 2>/dev/null || echo 0)" -gt 0 ]; then
+      ok "imagen $b (ya está o en construcción)"
+    else
+      oc start-build "$b" -n nubebank-dev >/dev/null; ok "imagen $b (construcción lanzada)"
+    fi
+  done
+  aplicar plataforma/backup/40-perfil-ubicacion.yaml plataforma/backup/50-blueprint-postgresql.yaml \
+          plataforma/backup/55-blueprint-mongodb.yaml plataforma/backup/60-politica-nubebank-dev.yaml
+}
+
+# ---------------------------------------------------------------------
+# Fase "cumplimiento" (opcional): escaneo PCI-DSS con Compliance Operator
+# ---------------------------------------------------------------------
+fase_cumplimiento() {
+  pieza cumplimiento || { log "Cumplimiento: omitido (--sin cumplimiento)"; return 0; }
+  log "Cumplimiento PCI-DSS"
+  aplicar plataforma/cumplimiento/10-escaneo-pci-dss.yaml
+  # Solo en CRC (o donde exista ese componente).
+  if oc get ns hostpath-provisioner >/dev/null 2>&1; then
+    aplicar plataforma/cumplimiento/20-networkpolicy-hostpath-provisioner.yaml
+  fi
+}
+
+FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"
@@ -266,6 +545,8 @@ main() {
     case "$1" in
       --perfil) PERFIL="${2:?falta el perfil}"; shift 2;;
       --repo)   REPO="${2:?falta la url}"; shift 2;;
+      --sin)    SIN="${2:?falta la lista (kasten,cumplimiento,monitoreo o -)}"; shift 2;;
+      --admin-argo) ADMIN_ARGO="${2:?falta el usuario}"; shift 2;;
       -h|--help) sed -n '2,20p' "$0"; exit 0;;
       -*) falla "opción desconocida: $1";;
       *) fases+=("$1"); shift;;
