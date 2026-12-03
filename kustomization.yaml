@@ -26,6 +26,9 @@ resources:
   - plataforma/observabilidad/10-recoleccion.yaml
   - plataforma/observabilidad/20-alertas.yaml
   - plataforma/observabilidad/30-autoescalado.yaml
+  # servicios/asistente
+  - servicios/asistente/openshift/20-build.yaml
+  - servicios/asistente/openshift/30-asistente.yaml
   # servicios/auditoria
   - servicios/auditoria/openshift/05-secretos.yaml
   - servicios/auditoria/openshift/10-postgresql-auditoria.yaml

@@ -15,6 +15,8 @@
 #                              omitida, el defecto). Se recuerda en el clúster.
 #   --admin-argo <usuario>     usuario de la consola que administra Argo CD
 #                              (por defecto kubeadmin, el de CRC)
+#   --ollama <url>             Ollama del asistente (por defecto http://host.crc.testing:11434)
+#   --modelo <nombre>          modelo de Ollama (por defecto qwen3.5). Ambos se recuerdan.
 #
 # En CRC (portátil de 32 GB), antes de "crc start":
 #   crc config set memory 20480; crc config set cpus 8; crc config set disk-size 100
@@ -103,12 +105,16 @@ repo_git() {
 
 fase_entorno() {
   log "Entorno del clúster"
-  local dominio url git gh perfil sin p
+  local dominio url git gh perfil sin p ollama modelo
   # Perfil: el de la opción, o el que ya tenía el clúster, o "alumno" si es nuevo.
   perfil="${PERFIL:-$(entorno PERFIL)}"; perfil="${perfil:-alumno}"
   case "$perfil" in alumno|completo) ;; *) falla "perfil desconocido: $perfil (alumno | completo)";; esac
   # Piezas omitidas: las de --sin, o las que ya tenía el clúster ("-" = ninguna).
   sin="${SIN:-$(entorno SIN)}"; sin="${sin:--}"
+  # Modelo del asistente (fase 11). En CRC, el Ollama del PC anfitrión se ve
+  # desde el clúster como host.crc.testing (sin exponerlo a la red local).
+  ollama="${OLLAMA_URL:-$(entorno OLLAMA_URL)}"; ollama="${ollama:-http://host.crc.testing:11434}"
+  modelo="${OLLAMA_MODELO:-$(entorno OLLAMA_MODELO)}"; modelo="${modelo:-qwen3.5}"
   for p in ${sin//,/ }; do case "$p" in -|kasten|cumplimiento|monitoreo) ;; *) falla "pieza desconocida en --sin: $p (kasten, cumplimiento, monitoreo)";; esac; done
   dominio=$(oc get ingresses.config cluster -o jsonpath='{.spec.domain}')
   [ -n "$dominio" ] || falla "no pude leer el dominio del clúster (ingresses.config/cluster)"
@@ -120,7 +126,7 @@ fase_entorno() {
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=OIDC_ISSUER="$url/auth/realms/nubebank" \
     --from-literal=REPO_GIT="$git" \
-    --from-literal=REPO_GITHUB="$gh"     --from-literal=PERFIL="$perfil"     --from-literal=SIN="$sin" | oc apply -f - >/dev/null
+    --from-literal=REPO_GITHUB="$gh"     --from-literal=PERFIL="$perfil"     --from-literal=SIN="$sin"     --from-literal=OLLAMA_URL="$ollama"     --from-literal=OLLAMA_MODELO="$modelo" | oc apply -f - >/dev/null
   oc create configmap nubebank-entorno -n nubebank-iam --dry-run=client -o yaml \
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=KC_HOSTNAME="$url/auth" | oc apply -f - >/dev/null
@@ -128,6 +134,7 @@ fase_entorno() {
   ok "repositorio $git"
   ok "perfil $perfil"
   [ "$sin" = - ] && ok "piezas opcionales: todas" || ok "piezas omitidas: $sin"
+  ok "asistente: modelo $modelo en $ollama"
 }
 
 # ---------------------------------------------------------------------
@@ -439,7 +446,7 @@ fase_imagenes() {
   log "Primeras imágenes"
   esperar "Pipeline nubebank-ci (Argo CD)" 900 oc get pipeline nubebank-ci -n nubebank-dev
   local s repo; repo=$(entorno REPO_GIT)
-  for s in clientes cuentas transferencias auditoria notificaciones; do
+  for s in clientes cuentas transferencias auditoria notificaciones asistente; do
     if oc get istag "$s:latest" -n nubebank-dev >/dev/null 2>&1; then
       ok "$s (imagen ya construida)"; continue
     fi
@@ -551,6 +558,8 @@ main() {
       --repo)   REPO="${2:?falta la url}"; shift 2;;
       --sin)    SIN="${2:?falta la lista (kasten,cumplimiento,monitoreo o -)}"; shift 2;;
       --admin-argo) ADMIN_ARGO="${2:?falta el usuario}"; shift 2;;
+      --ollama) OLLAMA_URL="${2:?falta la url}"; shift 2;;
+      --modelo) OLLAMA_MODELO="${2:?falta el modelo}"; shift 2;;
       -h|--help) sed -n '2,20p' "$0"; exit 0;;
       -*) falla "opción desconocida: $1";;
       *) fases+=("$1"); shift;;

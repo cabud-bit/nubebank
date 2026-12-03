@@ -70,10 +70,13 @@ data:
     upstream transferencias { zone up_transferencias 64k; server transferencias.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 16; }
     upstream auditoria      { zone up_auditoria 64k;      server auditoria.nubebank-dev.svc.cluster.local:8080 resolve;      keepalive 8; }
     upstream notificaciones { zone up_notificaciones 64k; server notificaciones.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 8; }
+    upstream asistente      { zone up_asistente 64k;      server asistente.nubebank-dev.svc.cluster.local:8080 resolve;      keepalive 4; }
     upstream keycloak       { zone up_keycloak 64k;       server keycloak.nubebank-iam.svc.cluster.local:8080 resolve;       keepalive 8; }
 
     # Límite más estricto para el login: frena ataques de fuerza bruta.
     limit_req_zone $binary_remote_addr zone=login_por_ip:10m rate=2r/s;
+    # Asistente (fase 11): cada pregunta ocupa el modelo varios segundos -> 12 por minuto por IP.
+    limit_req_zone $binary_remote_addr zone=asistente_por_ip:10m rate=12r/m;
 
     server {
       listen 8080;
@@ -123,6 +126,11 @@ data:
       location /api/auditoria {
         limit_req zone=api_por_ip burst=20 nodelay;
         proxy_pass http://auditoria;
+      }
+      location /api/asistente {
+        limit_req zone=asistente_por_ip burst=5 nodelay;
+        proxy_read_timeout 120s;         # el modelo puede tardar (varias rondas de herramientas)
+        proxy_pass http://asistente;
       }
       location /api/notificaciones {
         limit_req zone=api_por_ip burst=20 nodelay;
@@ -189,7 +197,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "6"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "7"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       serviceAccountName: gateway            # identidad propia en el mesh (fase 10)
       automountServiceAccountToken: false

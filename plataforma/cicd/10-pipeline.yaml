@@ -63,7 +63,7 @@ rules:
     verbs: [get, list, watch]                       # oc rollout status
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [clientes, cuentas, transferencias, auditoria, notificaciones]
+    resourceNames: [clientes, cuentas, transferencias, auditoria, notificaciones, asistente]
     verbs: [patch]                                  # oc annotate (commit desplegado)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -242,7 +242,7 @@ metadata:
   namespace: nubebank-dev
 spec:
   params:
-    - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones" }
+    - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones | asistente" }
     - { name: revision, type: string, default: main }
     - { name: repositorio, type: string, description: "URL https del repo (el disparador la toma de nubebank-entorno)" }
   workspaces:

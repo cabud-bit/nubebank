@@ -19,7 +19,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [clientes, cuentas, transferencias, auditoria, notificaciones]
+        values: [clientes, cuentas, transferencias, auditoria, notificaciones, asistente]
   endpoints:
     - port: metricas
       path: /metrics
@@ -54,7 +54,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: [clientes, cuentas, transferencias, auditoria, notificaciones]
+        values: [clientes, cuentas, transferencias, auditoria, notificaciones, asistente]
   policyTypes: [Ingress]
   ingress:
     - from:

@@ -97,6 +97,20 @@
     .skel { background: linear-gradient(90deg, var(--surface-2), var(--line), var(--surface-2)); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; }
     @keyframes sk { to { background-position: -200% 0; } }
     .empty { text-align: center; color: var(--muted); padding: 28px 10px; font-size: .9rem; }
+    /* Asistente (fase 11) */
+    .chat { display: flex; flex-direction: column; gap: 14px; min-height: 340px; max-height: 60vh; overflow-y: auto; padding: 4px 2px 10px; }
+    .msg { max-width: 78%; padding: 12px 15px; border-radius: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg.yo { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 5px; }
+    .msg.ia { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+    .msg.err { align-self: flex-start; background: transparent; border: 1px dashed var(--danger); color: var(--danger); }
+    .msg .uso { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; white-space: normal; }
+    .msg .uso span { font-size: .72rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+    .msg .uso span.no { border-color: var(--danger); color: var(--danger); }
+    .chat-form { display: flex; gap: 10px; margin-top: 12px; }
+    .chat-sug { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .pensando::after { content: "…"; animation: puntos 1.2s infinite steps(4); display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; }
+    @keyframes puntos { from { width: 0 } to { width: 1.2em } }
+
     .empty svg.i { width: 34px; height: 34px; opacity: .5; margin-bottom: 6px; }
 
     /* ================= Inicio ================= */
@@ -526,6 +540,7 @@
       cuentas: { t: "Mis cuentas", ic: "card", fn: vistaCuentas },
       transferir: { t: "Transferir", ic: "send", fn: vistaTransferir },
       actividad: { t: "Actividad", ic: "list", fn: vistaActividad },
+      asistente: { t: "Asistente", ic: "msg", fn: vistaAsistente },
       ...(esEjecutivo ? { operaciones: { t: "Operaciones", ic: "pulse", fn: vistaOperaciones, sep: "Back-office" } } : {}),
     };
     if (esEjecutivo) RUTAS.cuentas.t = "Cuentas";
@@ -1016,6 +1031,65 @@
       } catch (e) { return { ok: false, ms: Math.round(performance.now() - t0), data: {}, error: e.message }; }
     }
     const historial = { gateway: [], transferencias: [], auditoria: [], notificaciones: [], cuentas: [] };
+    // =====================================================================
+    //  ASISTENTE (fase 11): conversación con el modelo local del banco
+    // =====================================================================
+    // El asistente consulta el banco CON TU TOKEN: ve exactamente lo que tú
+    // verías aquí. La conversación vive solo en esta pestaña (no se guarda).
+    // Las respuestas del modelo se pintan como TEXTO (textContent), nunca como
+    // HTML: un modelo manipulado no puede inyectar código en la página.
+    S.chat ||= [];
+    function textoConNegritas(t) {
+      // Único formato que se interpreta: **negrita**. El resto, texto plano.
+      return String(t).split(/\*\*(.+?)\*\*/g).map((parte, i) => (i % 2 ? h("strong", { text: parte }) : parte));
+    }
+    function burbuja(m) {
+      if (m.role === "user") return h("div", { class: "msg yo", text: m.content });
+      if (m.error) return h("div", { class: "msg err", text: m.content });
+      const uso = (m.herramientas || []).map((u) =>
+        h("span", { class: u.resultado === "ok" ? "" : "no", title: JSON.stringify(u.argumentos || {}), text: `${u.herramienta} · ${u.resultado}` }));
+      return h("div", { class: "msg ia" }, ...textoConNegritas(m.content), uso.length ? h("div", { class: "uso" }, ...uso) : null);
+    }
+    async function vistaAsistente() {
+      const lista = h("div", { class: "chat", "aria-live": "polite" });
+      const entrada = h("input", { class: "input", placeholder: "Pregunta sobre tus cuentas, movimientos o transferencias…", maxlength: 1000, autocomplete: "off" });
+      const enviar = h("button", { class: "btn", type: "submit" }, icono("send"), "Enviar");
+      const pintar = () => {
+        lista.replaceChildren(...(S.chat.length ? S.chat.map(burbuja)
+          : [h("div", { class: "empty" }, icono("msg"), h("p", { text: `Hola ${nombreCorto}. Soy el asistente de NubeBank: consulto el banco con tus mismos permisos y solo puedo leer, no mover dinero.` }))]));
+        lista.scrollTop = lista.scrollHeight;
+      };
+      async function preguntar(texto) {
+        texto = texto.trim();
+        if (!texto || enviar.disabled) return;
+        S.chat.push({ role: "user", content: texto });
+        entrada.value = ""; enviar.disabled = true; pintar();
+        const espera = h("div", { class: "msg ia muted pensando", text: "Consultando" });
+        lista.append(espera); lista.scrollTop = lista.scrollHeight;
+        try {
+          // Al servidor solo viajan los turnos de texto (sin las trazas).
+          const mensajes = S.chat.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content }));
+          const { data } = await api("POST", "/api/asistente/chat", { mensajes });
+          S.chat.push({ role: "assistant", content: data.respuesta || "(sin respuesta)", herramientas: data.herramientas });
+        } catch (e) {
+          S.chat.push({ role: "assistant", error: true, content: e.message });
+        } finally {
+          enviar.disabled = false; pintar(); entrada.focus();
+        }
+      }
+      const sugerencias = esEjecutivo
+        ? ["¿Cuántas transferencias se rechazaron?", "Busca al cliente Valentina", "¿Qué cuentas tienen más saldo?"]
+        : ["¿Cuánto saldo tengo?", "¿Cuáles fueron mis últimos movimientos?", "¿Tengo alguna transferencia rechazada?"];
+      $("vista").replaceChildren(h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h2", { text: "Asistente NubeBank" }),
+          h("button", { class: "link", onclick: () => { S.chat = []; pintar(); }, text: "Nueva conversación" })),
+        lista,
+        h("form", { class: "chat-form", onsubmit: (e) => { e.preventDefault(); preguntar(entrada.value); } }, entrada, enviar),
+        h("div", { class: "chat-sug" }, ...sugerencias.map((t) => h("button", { class: "chip", type: "button", onclick: () => preguntar(t), text: t }))),
+        h("p", { class: "muted", style: "font-size:.78rem;margin-top:12px", text: "Modelo local (los datos no salen del banco). Las respuestas pueden contener errores: los datos oficiales son los de Mis cuentas y Actividad." })));
+      pintar(); entrada.focus();
+    }
+
     async function vistaOperaciones() {
       const v = $("vista");
       const tarjetasSvc = h("section", { class: "grid-4" });

@@ -60,7 +60,7 @@ data:
     const REPO_GIT = process.env.REPO_GIT;                 // URL https para clonar
     if (!REPO || !REPO_GIT) throw new Error("Faltan REPO_GITHUB / REPO_GIT (ConfigMap nubebank-entorno)");
     const RAMA = process.env.RAMA || "main";
-    const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones"];
+    const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones", "asistente"];
     const NS = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8");
     const TOKEN = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/token", "utf8");
     const K8S = "https://kubernetes.default.svc";

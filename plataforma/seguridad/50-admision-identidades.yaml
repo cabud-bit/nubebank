@@ -60,7 +60,7 @@ spec:
     # (plataforma/06-mesh-autorizacion.yaml). Servicio nuevo -> añadirlo aquí.
     - name: protegidas
       expression: >-
-        ['gateway', 'clientes', 'cuentas', 'transferencias', 'auditoria', 'notificaciones',
+        ['gateway', 'clientes', 'cuentas', 'transferencias', 'auditoria', 'notificaciones', 'asistente',
          'mongodb-clientes', 'postgresql-cuentas', 'postgresql-transferencias',
          'postgresql-auditoria', 'backup-bd']
     - name: quien

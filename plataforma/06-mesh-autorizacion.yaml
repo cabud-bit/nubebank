@@ -11,6 +11,7 @@
 #   router (fuera del mesh)  ──► gateway:8080
 #   gateway                  ──► clientes, cuentas, transferencias, auditoria, notificaciones
 #   transferencias           ──► cuentas ──► clientes
+#   asistente (fase 11)      ──► clientes, cuentas, transferencias, auditoria (con el token del usuario)
 #   cada servicio            ──► SU base de datos
 #   backup-bd (Kasten/CronJob) ─► todas las bases de datos
 #   Prometheus (fuera)       ──► apps:9464
@@ -72,7 +73,7 @@ spec:
     matchLabels: { app.kubernetes.io/name: clientes }
   action: ALLOW
   rules:
-    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/cuentas"] } }]
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/cuentas", "nubebank-dev/asistente"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 apiVersion: security.istio.io/v1
@@ -85,7 +86,7 @@ spec:
     matchLabels: { app.kubernetes.io/name: cuentas }
   action: ALLOW
   rules:
-    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/transferencias"] } }]
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/transferencias", "nubebank-dev/asistente"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # Una por servicio: el selector de Istio SOLO admite matchLabels; con matchExpressions
@@ -100,7 +101,7 @@ spec:
     matchLabels: { app.kubernetes.io/name: transferencias }
   action: ALLOW
   rules:
-    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/asistente"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 apiVersion: security.istio.io/v1
@@ -113,7 +114,7 @@ spec:
     matchLabels: { app.kubernetes.io/name: auditoria }
   action: ALLOW
   rules:
-    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway", "nubebank-dev/asistente"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 apiVersion: security.istio.io/v1
@@ -124,6 +125,19 @@ metadata:
 spec:
   selector:
     matchLabels: { app.kubernetes.io/name: notificaciones }
+  action: ALLOW
+  rules:
+    - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: asistente
+  namespace: nubebank-dev
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: asistente }
   action: ALLOW
   rules:
     - from: [{ source: { serviceAccounts: ["nubebank-dev/gateway"] } }]

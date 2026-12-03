@@ -1,0 +1,39 @@
+# Imagen del servicio asistente (S2I Node.js 22, fuente binaria).
+#   oc start-build asistente --from-dir=. --follow
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: asistente
+  labels:
+    app.kubernetes.io/name: asistente
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: asistente
+  labels:
+    app.kubernetes.io/name: asistente
+    app.kubernetes.io/part-of: nubebank
+spec:
+  # Historial: OpenShift guarda 5 Builds (y sus pods) por defecto. Con 2 basta para
+  # diagnosticar el último fallo; las IMÁGENES no se borran con esto (viven en el
+  # ImageStream y las limpia el image-pruner del clúster), así que el rollback sigue intacto.
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  source:
+    type: Binary
+  strategy:
+    type: Source
+    sourceStrategy:
+      from:
+        kind: ImageStreamTag
+        namespace: openshift
+        name: nodejs:22-ubi9
+  output:
+    to:
+      kind: ImageStreamTag
+      name: asistente:latest
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }

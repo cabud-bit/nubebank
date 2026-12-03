@@ -130,7 +130,7 @@ pub=$(oc get secret signing-secrets -n openshift-pipelines -o jsonpath='{.data.c
 pol=$(oc get clusterimagepolicy nubebank-servicios-firmados -o jsonpath='{.spec.policy.rootOfTrust.publicKey.keyData}' 2>/dev/null)
 [ -n "$pub" ] && [ "$pub" = "$pol" ] && bien "ClusterImagePolicy con la clave pública de Chains de este clúster" \
                                      || mal "ClusterImagePolicy ausente o con otra clave (bash herramientas/instalar.sh firmas)"
-for s in clientes cuentas transferencias auditoria notificaciones; do
+for s in clientes cuentas transferencias auditoria notificaciones asistente; do
   img=$(oc get deploy "$s" -n $N -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)
   case "$img" in *@sha256:*) bien "$s despliega por digest (inmutable)";;
                  *) aviso "$s despliega por etiqueta ($img): ¿aún no ha pasado por CI?";; esac

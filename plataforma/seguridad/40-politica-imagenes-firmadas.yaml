@@ -34,6 +34,7 @@ spec:
     - image-registry.openshift-image-registry.svc:5000/nubebank-dev/transferencias
     - image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria
     - image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/asistente
   policy:
     rootOfTrust:
       policyType: PublicKey
