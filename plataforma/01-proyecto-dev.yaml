@@ -19,6 +19,10 @@ metadata:
     banco: nubebank
     entorno: dev
     argocd.argoproj.io/managed-by: openshift-gitops   # fase 7: Argo CD puede gestionar este proyecto
+    # Fase 10: enrolado en el Service Mesh ambient (mTLS automático entre pods).
+    # Requiere plataforma/mesh/ instalado y la regla HBONE 15008 + sondas de
+    # plataforma/05-networkpolicies.yaml. Sin reinicio de pods al poner/quitar.
+    istio.io/dataplane-mode: ambient
   annotations:
     openshift.io/display-name: "NubeBank - Desarrollo"
     # Limpieza automática de Tekton (fase 7, ajustada 2026-12-02): el operator crea un

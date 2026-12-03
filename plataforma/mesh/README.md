@@ -54,11 +54,43 @@ oc apply -f plataforma/mesh/10-mesh-app.yaml
 oc get istio,istiocni,ztunnel                                    # los tres Healthy
 ```
 
+## Enrolar un namespace (`nubebank-dev`, 2026-12-03)
+
+Etiqueta `istio.io/dataplane-mode: ambient` en `plataforma/01-proyecto-dev.yaml`. Los pods
+NO se reinician: istio-cni mete la redirección en los pods ya existentes.
+
+### Lo que se rompió (a propósito) y cómo se arregló
+
+| Síntoma | Causa | Arreglo (`plataforma/05-networkpolicies.yaml`) |
+|---|---|---|
+| Gateway 503; apps sin BD (`Connection terminated due to connection timeout`); ztunnel: *maybe a NetworkPolicy is blocking HBONE port 15008* | Entre pods enrolados el tráfico llega al **15008** (túnel HBONE), no al puerto de la app; el default-deny solo abría 8080/5432/27017 | Añadir 15008 a cada regla **con los mismos orígenes** (el router, fuera del mesh, sigue solo con 8080) |
+| Pods `0/1` reiniciándose; `Readiness probe failed ... context deadline exceeded` | istio-cni traduce el origen de las sondas del kubelet a **169.254.7.127**; OVN deja de verlas como "tráfico del nodo" y el default-deny las tira | NP `permitir-sondas-kubelet-mesh`: solo `169.254.7.127/32`, solo puerto 8080 |
+
+Orden correcto en otro clúster: **primero las NetworkPolicies, luego la etiqueta**.
+
+### Prueba de cifrado (tcpdump en el nodo, `oc debug node/crc -n default`)
+
+| | Antes | Después |
+|---|---|---|
+| Destino | `postgresql-transferencias:5432` | mismo pod, puerto `15008` |
+| Contenido | `SELECT e.id, e.transferencia_id ... FROM transferencia_eventos` legible | ilegible (mTLS) |
+
+Mismos pods, mismas consultas del Outbox, cero cambios de código.
+
+### NetworkPolicies del plano de control
+
+El operator crea las suyas (`istiod`, `ztunnel`, `istio-cni`): abren sus puertos a
+**cualquier origen**. Probamos a añadir un default-deny más estricto y no serviría: las
+NetworkPolicies son **aditivas** (basta con que una permita). Se dejan las del operator
+(mantenidas por Red Hat en cada versión; istiod además exige token de SA válido para emitir
+certificados). Cumplen la regla de cumplimiento "toda namespace con NetworkPolicy".
+
 ## Estado
 
 - [x] Operator, red, plano de control (istiod, istio-cni, ztunnel) `Healthy` — 2026-12-03
-- [ ] NetworkPolicies: permitir HBONE (15008) y las sondas; NP en istio-system/istio-cni/ztunnel (regla de cumplimiento)
-- [ ] Enrolar `nubebank-dev` (`istio.io/dataplane-mode=ambient`) y comprobar cifrado
+- [x] NetworkPolicies: HBONE 15008 + sondas 169.254.7.127
+- [x] `nubebank-dev` enrolado; tráfico entre pods cifrado (verificado con tcpdump)
+- Nota: las BDs usan la SA `default` (identidad `.../sa/default`): darles SA propia antes de las AuthorizationPolicies
 - [ ] mTLS STRICT + AuthorizationPolicy por identidad (decidir caso Kasten → BDs)
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali
