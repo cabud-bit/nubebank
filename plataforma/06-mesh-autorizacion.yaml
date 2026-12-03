@@ -25,7 +25,7 @@
 #   - serviceAccounts: ["ns/sa"] no fija el trust domain: portable a otro clúster (DR).
 #   - Las sondas del kubelet no pasan por ztunnel: no necesitan regla.
 #
-# Lo aplica Argo CD (app nubebank-plataforma, include plataforma/0[4-6]-*).
+# Lo aplica Argo CD (app nubebank-servicios, include plataforma/0[4-6]-*).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:

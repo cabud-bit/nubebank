@@ -128,6 +128,61 @@ gateway` creyendo que, sin puerto llamado `http`, el Service no lo incluiría. *
 sus endpoints (~1 min, el router podía mandarle peticiones reales). Para experimentos, usar
 etiquetas que **ningún Service** seleccione.
 
+## AuthorizationPolicy por identidad (`plataforma/06-mesh-autorizacion.yaml`, Argo CD)
+
+STRICT dice "solo con mTLS"; AuthorizationPolicy dice **quién** (qué ServiceAccount). Mismo
+grafo que las NetworkPolicies, pero sobre la identidad firmada por istiod en vez de etiquetas:
+
+| Destino | Permitido (puerto de la app) |
+|---|---|
+| gateway | cualquiera al 8080 (router, fuera del mesh; la NP lo limita al router) |
+| clientes | `gateway`, `cuentas` |
+| cuentas | `gateway`, `transferencias` |
+| transferencias, auditoria, notificaciones | `gateway` |
+| cada BD | su servicio dueño + `backup-bd` |
+| todas las apps | cualquiera al 9464 (Prometheus) |
+| todo lo demás | `permitir-nada`: denegar por defecto |
+
+- Solo L4 (identidad, namespace, puerto): sin waypoint ztunnel no ve rutas ni métodos, y si la
+  política los pide **deniega todo** por seguridad.
+- `source.serviceAccounts: ["ns/sa"]` en vez de `principals`: no fija el trust domain (portable a DR).
+- **`selector` solo admite `matchLabels`.** Con `matchExpressions` el dry-run avisa *workload
+  selector specified without labels* y la política se aplicaría a TODO el namespace. Una por servicio.
+
+### Lo que pasó al aplicarla (2026-12-03)
+
+ztunnel reevalúa también las **conexiones ya abiertas** cuando cambia una política (bueno:
+revocar un acceso corta al instante). Con `oc apply`, `permitir-nada` llegó un instante antes que
+las ALLOW → se cortaron las conexiones inactivas de los pools de PostgreSQL → **cuentas,
+transferencias y auditoria murieron** (`Unhandled 'error' event` en `pg-pool`) y Kubernetes las
+reinició. Dos arreglos:
+
+1. **Bug de la app** (lo habría destapado igual un failover de PostgreSQL): faltaba
+   `pool.on("error", ...)`. Ahora se registra un aviso y el pool abre otra conexión.
+2. **Orden**: `permitir-nada` lleva `argocd.argoproj.io/sync-wave: "1"` → primero las ALLOW.
+
+Verificación (con las imágenes nuevas): se borró 10 s la ALLOW `postgresql-cuentas` → ztunnel cortó 2
+conexiones del pool, cuentas registró `conexión inactiva de PostgreSQL perdida`, **0 reinicios**,
+`/salud/listo` 200. Argo (selfHeal, app `nubebank-servicios`) recreó la política antes de 10 s.
+
+(Al reconstruir, los 3 pipelines a la vez agotaron la cuota `limits.cpu` 12 de `nubebank-dev`
+— base fija 8,5 — y los builds se cancelaron; relanzados en serie, OK. Nada que ver con el mesh.)
+
+### Experimento: intruso DENTRO del mesh
+
+Pod con la etiqueta `nubebank.io/rol: backup` (la NP le deja pasar), enrolado (mTLS válido, STRICT
+le deja pasar), contra `postgresql-cuentas`:
+
+| Identidad del intruso | Resultado |
+|---|---|
+| `sa/default` | `no response`; ztunnel: *allow policies exist, but none allowed* |
+| `sa/backup-bd` (la pide en su spec) | `accepting connections` |
+
+**Lección:** una identidad es tan fuerte como el control de **quién puede crear pods con esa SA**.
+Cualquiera con `create pods` en `nubebank-dev` (p. ej. la SA `pipeline` de CI) puede usar
+cualquier SA del namespace. Aún le faltaría la contraseña de la BD, pero el cierre real es
+**control de admisión** (solo los pods de Kasten/CronJob pueden usar `backup-bd`) — pendiente.
+
 ## Kasten y el mesh
 
 Los pods temporales de volcado (`KubeTask`) corren **en `nubebank-dev`**, así que entran al
@@ -143,6 +198,7 @@ esperar a ver el puerto 15008 de ztunnel (hex `3AA0`, estado `0A` LISTEN) en `/p
 del propio pod — sin privilegios; sin mesh continúa a los 15 s.
 Cualquier Job/CronJob que conecte nada más arrancar necesita lo mismo (o reintentos).
 - [x] Métricas en puerto aparte (9464) + mTLS STRICT en `nubebank-dev` — 2026-12-03
-- [ ] AuthorizationPolicy por identidad (quién → quién, como las NetworkPolicies pero por SPIFFE)
+- [x] AuthorizationPolicy por identidad (L4, denegar por defecto) — 2026-12-03
+- [ ] Control de admisión: quién puede usar cada ServiceAccount (p. ej. `backup-bd`)
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali

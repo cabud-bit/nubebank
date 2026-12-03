@@ -19,7 +19,7 @@
 # Las bases de datos NO tienen excepción: solo hablan con el mesh.
 # Kasten y backup-cuentas también están en el mesh (identidad backup-bd).
 #
-# Lo aplica Argo CD (app nubebank-plataforma, include plataforma/0[4-6]-*).
+# Lo aplica Argo CD (app nubebank-servicios, include plataforma/0[4-6]-*).
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
