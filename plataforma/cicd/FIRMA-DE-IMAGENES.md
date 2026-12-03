@@ -21,7 +21,7 @@ GitHub (commit) ─► Tekton: clonar → verificar → construir ─► imagen@
 |---|---|
 | Config de Chains (patch del TektonConfig) | `30-tekton-chains.yaml` |
 | La Task declara la imagen y el commit | `10-pipeline.yaml` (`nubebank-construir`: resultados `IMAGE_URL`, `IMAGE_DIGEST`, `CHAINS-GIT_URL`, `CHAINS-GIT_COMMIT`) |
-| Clave pública (para verificar; se puede compartir) | `cosign.pub` |
+| Clave pública (para verificar; se puede compartir) | `cosign.pub` en el mismo Secret. Es **distinta en cada clúster**: no está en Git |
 | Clave privada | Secret `openshift-pipelines/signing-secrets` (cifrado en etcd, AES-GCM) |
 
 ## Verificar una imagen
@@ -30,7 +30,7 @@ GitHub (commit) ─► Tekton: clonar → verificar → construir ─► imagen@
 
 ```powershell
 $img = oc get pods -n nubebank-dev -l app.kubernetes.io/name=clientes -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
-$pub = Get-Content plataforma/cicd/cosign.pub -Raw
+$pub = oc get secret signing-secrets -n openshift-pipelines -o jsonpath='{.data.cosign\.pub}' | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) }
 oc run verificar-firma -n nubebank-dev --rm -i --restart=Never --image=registry.redhat.io/rhtas/cosign-rhel9:1.5.1 `
   --env="CLAVE=$pub" --env="IMG=$img" --command -- sh -c '
   printf "%s" "$CLAVE" > /tmp/k.pub

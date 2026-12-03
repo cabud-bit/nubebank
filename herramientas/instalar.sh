@@ -31,13 +31,19 @@ asegurar_ns() { oc get ns "$1" >/dev/null 2>&1 || oc create ns "$1" >/dev/null; 
 entorno() { oc get cm nubebank-entorno -n nubebank-dev -o jsonpath="{.data.$1}" 2>/dev/null || true; }
 
 # Aplica una PLANTILLA del repo rellenando ${REPO_GIT} y ${COMPONENTES} con los
-# valores de ESTE clúster (guardados por la fase "entorno").
+# valores de ESTE clúster (guardados por la fase "entorno"), más los VAR=valor
+# extra que se pasen:  aplicar_plantilla fichero.yaml [VAR=valor ...]
+# Si queda algún ${...} sin rellenar, se detiene (no se aplica a medias).
 aplicar_plantilla() {
-  local repo comp
+  local f="$1" repo comp args=() kv texto; shift
   repo=$(entorno REPO_GIT); [ -n "$repo" ] || falla "falta la fase entorno"
   case "$(entorno PERFIL)" in alumno) comp='[perfiles/alumno]';; *) comp='[]';; esac
-  sed -e "s#\${REPO_GIT}#$repo#g" -e "s#\${COMPONENTES}#$comp#g" "$1" | oc apply -f - >/dev/null
-  ok "$1"
+  args=(-e "s#\${REPO_GIT}#$repo#g" -e "s#\${COMPONENTES}#$comp#g")
+  for kv in "$@"; do args+=(-e "s#\${${kv%%=*}}#${kv#*=}#g"); done
+  texto=$(sed "${args[@]}" "$f")
+  ! grep -v '^ *#' <<<"$texto" | grep -q '\${[A-Z_]*}' || falla "$f: plantilla sin rellenar ($(grep -v '^ *#' <<<"$texto" | grep -o '\${[A-Z_]*}' | sort -u | xargs))"
+  oc apply -f - >/dev/null <<<"$texto"
+  ok "$f"
 }
 
 # ---------------------------------------------------------------------
@@ -92,7 +98,165 @@ fase_aplicaciones() {
   aplicar_plantilla plataforma/mesh/10-mesh-app.yaml
 }
 
-FASES_TODAS=(entorno aplicaciones)
+# ---------------------------------------------------------------------
+# Fase "vault": desplegar, inicializar, abrir, configurar y CARGAR secretos
+# ---------------------------------------------------------------------
+# Las llaves y contraseñas de ESTE clúster se guardan en $SECRETOS (por defecto
+# ../secretos, junto al clon: FUERA del repositorio). Nunca se imprimen.
+VAULT_NS="${VAULT_NS:-nubebank-vault}"
+VAULT_POD="${VAULT_POD:-vault-0}"
+SECRETOS="${SECRETOS:-$(cd .. && pwd)/secretos}"
+
+# (|| true: con pipefail, "head" cierra la tubería, "tr" recibe SIGPIPE y la
+#  tubería "falla"; sin esto set -e cortaría el script en silencio.)
+aleatoria() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c "${1:-32}" || true; }
+
+# Ejecuta en el pod de Vault con un token que viaja por stdin (primera línea):
+# así no aparece en argumentos ni en la lista de procesos. El resto de stdin
+# queda para el comando (contraseñas, JSON...).
+vexec() {
+  local token="$1"; shift
+  { printf '%s\n' "$token"; cat; } | oc exec -i -n "$VAULT_NS" "$VAULT_POD" -- \
+    sh -c "read -r VAULT_TOKEN; export VAULT_TOKEN; $*"
+}
+vault_estado() { oc exec -n "$VAULT_NS" "$VAULT_POD" -- vault status -format=json 2>/dev/null || true; }
+
+# Guarda un JSON de credenciales en $SECRETOS (sin mostrarlo).
+guardar_credencial() { # fichero usuario metodo password nota
+  umask 077
+  printf '{\n  "usuario": "%s",\n  "metodo": "%s",\n  "password": "%s",\n  "nota": "%s"\n}\n' "$2" "$3" "$4" "$5" > "$SECRETOS/$1"
+}
+
+vault_abrir() {
+  local llaves="$SECRETOS/vault-llaves.json" k
+  vault_estado | grep -q '"sealed": false' && { ok "Vault abierto"; return; }
+  [ -f "$llaves" ] || falla "Vault está sellado y no encuentro $llaves"
+  for k in $(grep -A8 '"unseal_keys_b64"' "$llaves" | grep -oE '"[A-Za-z0-9+/=]{20,}"' | tr -d '"' | head -3); do
+    printf '%s' "$k" | oc exec -i -n "$VAULT_NS" "$VAULT_POD" -- sh -c 'vault write -format=json sys/unseal key=-' >/dev/null
+  done
+  vault_estado | grep -q '"sealed": false' || falla "Vault sigue sellado: revisa $llaves"
+  ok "Vault abierto (3 de 5 llaves)"
+}
+
+# Token del operador (userpass): la administración diaria, sin token raíz.
+token_operador() {
+  local f="$SECRETOS/vault-operador.json" pass
+  [ -f "$f" ] || falla "no encuentro $f"
+  pass=$(sed -n 's/.*"password": *"\([^"]*\)".*/\1/p' "$f")
+  printf '%s' "$pass" | oc exec -i -n "$VAULT_NS" "$VAULT_POD" -- \
+    sh -c 'vault write -field=token auth/userpass/login/operador password=-'
+}
+
+# Crea un secreto en Vault SOLO si no existe (nunca sobrescribe: re-ejecutar el
+# instalador no cambia contraseñas que ya usan las aplicaciones).
+secreto() { # token ruta json
+  if vexec "$1" "vault kv get -mount=nubebank $2 >/dev/null 2>&1" </dev/null 2>/dev/null; then
+    ok "secreto $2 (ya existía)"
+  else
+    printf '%s' "$3" | vexec "$1" "vault kv put -mount=nubebank $2 - >/dev/null"
+    ok "secreto $2 (generado)"
+  fi
+}
+
+cargar_secretos() { # token
+  local t="$1" s
+  for s in cuentas transferencias auditoria; do
+    secreto "$t" "dev/postgresql-$s" "{\"database-user\":\"$s\",\"database-name\":\"$s\",\"database-password\":\"$(aleatoria 32)\"}"
+  done
+  secreto "$t" dev/mongodb-clientes "{\"username\":\"admin\",\"password\":\"$(aleatoria 28)\"}"
+  for s in cuentas transferencias; do
+    secreto "$t" "dev/oidc/svc-$s" "{\"client-id\":\"svc-$s\",\"client-secret\":\"$(aleatoria 32)\"}"
+  done
+  for s in auditoria notificaciones transferencias; do
+    secreto "$t" "dev/kafka/$s" "{\"username\":\"$s\",\"password\":\"$(aleatoria 32)\"}"
+  done
+  secreto "$t" dev/keycloak/admin "{\"username\":\"admin\",\"password\":\"$(aleatoria 20)\"}"
+  # Usuarios de prueba del realm: el alumno necesita sus contraseñas para entrar
+  # al banco -> además de Vault, quedan en $SECRETOS/usuarios-prueba.json.
+  if ! vexec "$t" "vault kv get -mount=nubebank dev/keycloak/usuarios-prueba >/dev/null 2>&1" </dev/null 2>/dev/null; then
+    local pv pm pe; pv=$(aleatoria 14); pm=$(aleatoria 14); pe=$(aleatoria 14)
+    secreto "$t" dev/keycloak/usuarios-prueba "{\"PASS_VALENTINA\":\"$pv\",\"PASS_MATIAS\":\"$pm\",\"PASS_EVA\":\"$pe\"}"
+    umask 077
+    printf '{\n  "valentina": "%s",\n  "matias": "%s",\n  "eva.ejecutiva": "%s",\n  "nota": "Usuarios de prueba del realm nubebank (ficticios)"\n}\n' "$pv" "$pm" "$pe" > "$SECRETOS/usuarios-prueba.json"
+  else
+    ok "secreto dev/keycloak/usuarios-prueba (ya existía)"
+  fi
+}
+
+# Con el token raíz recién creado: configurar, crear operador/emergencia, cargar
+# secretos y REVOCAR el raíz. Si se corta a medias, re-ejecutar lo reanuda.
+vault_bootstrap() { # raiz
+  local raiz="$1" llaves="$SECRETOS/vault-llaves.json" po pe
+  vexec "$raiz" "$(sed '/^VAULT_TOKEN=\$(tr/d' plataforma/seguridad/20-vault-configurar.sh)" </dev/null >/dev/null
+  ok "configurado (auditoría, KV, roles por proyecto, políticas)"
+  po=$(aleatoria 32); pe=$(aleatoria 32)
+  printf '%s' "$po" | vexec "$raiz" "vault write auth/userpass/users/operador password=- token_policies=nubebank-operador token_ttl=1h token_max_ttl=4h >/dev/null"
+  printf '%s' "$pe" | vexec "$raiz" "vault write auth/userpass/users/emergencia password=- token_policies=nubebank-emergencia token_ttl=15m token_max_ttl=15m >/dev/null"
+  guardar_credencial vault-operador.json operador userpass "$po" "Administración diaria de Vault (herramientas/vault-token.ps1)"
+  guardar_credencial vault-emergencia.json emergencia userpass "$pe" "SOLO emergencias: + 3 de las 5 llaves (vault-raiz-emergencia.ps1)"
+  ok "usuarios operador y emergencia (credenciales en $SECRETOS)"
+  cargar_secretos "$raiz"
+  # El token raíz no se guarda: se revoca y se marca en el fichero de llaves.
+  vexec "$raiz" "vault token revoke -self >/dev/null" </dev/null
+  sed -i 's/"root_token": *"[^"]*"/"root_token": "REVOCADO"/' "$llaves"
+  ok "token raíz REVOCADO"
+}
+
+fase_vault_inicializar() {
+  local llaves="$SECRETOS/vault-llaves.json" raiz=""
+  mkdir -p "$SECRETOS"; chmod 700 "$SECRETOS" 2>/dev/null || true
+  case "$SECRETOS" in "$(pwd)"/*) falla "SECRETOS ($SECRETOS) está DENTRO del repositorio";; esac
+  if vault_estado | grep -q '"initialized": false'; then
+    log "Vault: primera inicialización"
+    # Llaves de OTRO clúster (p. ej. un CRC anterior): se apartan, no se pisan.
+    [ -f "$llaves" ] && mv "$llaves" "$llaves.anterior-$(date +%Y%m%d%H%M%S)"
+    umask 077
+    oc exec -n "$VAULT_NS" "$VAULT_POD" -- vault operator init -format=json > "$llaves"
+    ok "inicializado: 5 llaves (umbral 3) en $llaves"
+    vault_abrir
+    vault_bootstrap "$(sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "$llaves")"
+    return
+  fi
+  log "Vault: ya inicializado"
+  vault_abrir
+  [ -f "$llaves" ] && raiz=$(sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "$llaves")
+  if [ ! -f "$SECRETOS/vault-operador.json" ] && [ -n "$raiz" ] && [ "$raiz" != REVOCADO ]; then
+    log "Vault: instalación interrumpida -> se reanuda con el token raíz"
+    vault_bootstrap "$raiz"
+    return
+  fi
+  local t; t=$(token_operador) || falla "login de operador fallido"
+  vexec "$t" "$(sed '/^VAULT_TOKEN=\$(tr/d' plataforma/seguridad/20-vault-configurar.sh)" </dev/null >/dev/null
+  ok "configuración reaplicada (como operador)"
+  cargar_secretos "$t"
+  # Si una instalación anterior se cortó entre crear el operador y revocar el
+  # raíz, el raíz seguiría vivo en el fichero de llaves: se revoca ahora.
+  # (Encontrado al probar una instalación interrumpida, 2026-12-03.)
+  if [ -n "$raiz" ] && [ "$raiz" != REVOCADO ]; then
+    vexec "$raiz" "vault token revoke -self >/dev/null" </dev/null 2>/dev/null || true
+    sed -i 's/"root_token": *"[^"]*"/"root_token": "REVOCADO"/' "$llaves"
+    ok "token raíz de una instalación interrumpida: REVOCADO"
+  fi
+}
+
+# ---------------------------------------------------------------------
+# Fase "firmas": solo se ejecutan imágenes firmadas por el Chains de ESTE clúster
+# ---------------------------------------------------------------------
+# Chains (generateSigningSecret) crea su par de claves en signing-secrets al
+# arrancar. La pública ya viene en base64 en el Secret: es justo lo que pide
+# keyData de la ClusterImagePolicy.
+fase_firmas() {
+  log "Política de imágenes firmadas"
+  local pub="" i
+  for i in $(seq 60); do
+    pub=$(oc get secret signing-secrets -n openshift-pipelines -o jsonpath='{.data.cosign\.pub}' 2>/dev/null || true)
+    [ -n "$pub" ] && break; sleep 5
+  done
+  [ -n "$pub" ] || falla "Chains no ha generado openshift-pipelines/signing-secrets (¿fase cluster hecha?)"
+  aplicar_plantilla plataforma/seguridad/40-politica-imagenes-firmadas.yaml "CLAVE_FIRMA_B64=$pub"
+}
+
+FASES_TODAS=(entorno aplicaciones firmas)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"

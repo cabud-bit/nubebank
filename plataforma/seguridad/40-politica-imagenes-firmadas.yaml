@@ -2,9 +2,9 @@
 #  Fase 10 - Cadena de suministro: EXIGIR imágenes firmadas
 # =====================================================================
 # Con esta política el NODO (CRI-O) se niega a descargar una imagen de los
-# servicios del banco si no lleva una firma válida de NUESTRA clave (la de
-# Tekton Chains: plataforma/cicd/cosign.pub). Así solo corre lo que construyó
-# nuestro pipeline a partir de nuestro código.
+# servicios del banco si no lleva una firma válida de NUESTRA clave (la que
+# Tekton Chains genera en CADA clúster: Secret openshift-pipelines/signing-secrets).
+# Así solo corre lo que construyó nuestro pipeline a partir de nuestro código.
 #
 # Alcance (scopes) = LISTA DE PERMITIDOS: solo los repositorios de los 5
 # servicios. Las imágenes de herramientas de backup (herramientas-backup-*) se
@@ -19,8 +19,10 @@
 # control en la ADMISIÓN (RHACS / sigstore policy-controller) que rechace el pod
 # antes de crearlo.
 #
-# Aplicar a mano (clúster):
-#   oc apply -f plataforma/seguridad/40-politica-imagenes-firmadas.yaml
+# PLANTILLA (${CLAVE_FIRMA_B64}): cada clúster tiene su propia clave de firma, así
+# que la clave pública NO puede ir en Git. La rellena herramientas/instalar.sh
+# (fase firmas) leyendo signing-secrets. Una clave común para todos los alumnos
+# obligaría a repartir la PRIVADA: justo lo que una firma debe evitar.
 apiVersion: config.openshift.io/v1
 kind: ClusterImagePolicy
 metadata:
@@ -36,7 +38,7 @@ spec:
     rootOfTrust:
       policyType: PublicKey
       publicKey:
-        keyData: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFTyt1TEt6bjh2NHRkekF0N0NHbkppZ011dDZONApMc1VUTkJXOW9vRWRTY0RjOW5nS011dWlLZEhVd2t6T245a0xBTkVDbU10Tks0cUpaOVpXMS9GUkZBPT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==     # base64 de plataforma/cicd/cosign.pub
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
     signedIdentity:
       # MatchRepository (no MatchRepoDigestOrExact): Chains firma con la identidad
       # "…/nubebank-dev/<servicio>" (solo repositorio, sin etiqueta). CRI-O, con
