@@ -20,7 +20,8 @@ ExternalSecret (en Git: solo una REFERENCIA)  ──►  Secret de Kubernetes  �
 | `30/31/32-secretstore-*.yaml` | ServiceAccount `lector-vault` + `SecretStore` de cada proyecto | A mano |
 | `40-politica-imagenes-firmadas.yaml` | `ClusterImagePolicy`: el nodo solo ejecuta imágenes de los 5 servicios firmadas por Tekton Chains (ver `plataforma/cicd/FIRMA-DE-IMAGENES.md`) | A mano |
 | `servicios/*/openshift/05-secretos.yaml`, `iam/05`, `eventos/05` | `ExternalSecret` de cada servicio | **Argo CD** (está en Git) |
-| `herramientas/vault-abrir.ps1` | Abre Vault tras reiniciar el CRC (3 de 5 llaves) | Tú, tras cada `crc start` |
+| `herramientas/crc-arrancar.ps1` | Inicio del día: `crc start` (o stop+start si el clúster quedó colgado tras suspender el PC), espera a la API y a Vault, y abre Vault | Tú, cada mañana |
+| `herramientas/vault-abrir.ps1` | Abre Vault tras reiniciar el CRC (3 de 5 llaves) | Lo llama `crc-arrancar.ps1` |
 | `herramientas/vault-token.ps1` | Token de **operador** (1 h) para administrar | Tú, cuando administres |
 | `herramientas/vault-raiz-emergencia.ps1` | Rotura de cristal: regenera un raíz (cuenta `emergencia` + 3 llaves). `-Probar` = simulacro | Solo en emergencias |
 
@@ -60,11 +61,15 @@ Lecciones:
 
 ## Después de cada reinicio del CRC
 
-Vault arranca sellado:
+Vault arranca sellado. Un solo paso arranca el CRC si hace falta y lo abre:
 
 ```powershell
-.\herramientas\vault-abrir.ps1
+.\herramientas\crc-arrancar.ps1          # -Forzar para stop+start siempre
 ```
+
+Si el PC se **suspende** con el CRC encendido, al reanudar la VM sigue "Running" pero
+OpenShift queda "Unreachable" (salto de reloj + daemon de red relanzado): el script lo
+detecta y hace `crc stop` + `crc start`. Mejor aún: `crc stop` antes de suspender.
 
 Mientras está sellado, ESO no puede refrescar, pero los Secrets ya creados siguen
 ahí (`deletionPolicy: Retain`): las aplicaciones no caen.
