@@ -1,0 +1,150 @@
+# =====================================================================
+#  Fase 10 - Control de admisión: ¿quién puede ACTUAR como un servicio?
+# =====================================================================
+# El mesh confía en la ServiceAccount del pod (spiffe://.../sa/cuentas) y las
+# AuthorizationPolicy deciden por ella. Pero en Kubernetes cualquiera con
+# "create pods" en el namespace puede pedir CUALQUIER SA de ese namespace
+# (probado 2026-12-03: un pod con sa/backup-bd entró a postgresql-cuentas).
+#
+# Tres caminos para hacerse pasar por un servicio, y lo que hace esta política:
+#   1. Crear un pod (o Deployment/Job/...) con su SA
+#        -> solo los controladores legítimos de la cadena Argo -> Deployment ->
+#           ReplicaSet -> Pod (o CronJob -> Job -> Pod), y Kasten para backup-bd.
+#   2. Entrar en un pod que ya la tiene (exec / attach / port-forward)
+#        -> solo administradores. (port-forward además se salta el mesh: entra
+#           por localhost dentro del pod, ztunnel no lo ve.)
+#   3. Fabricar un token de su SA (TokenRequest)
+#        -> nadie (salvo administradores): ninguna SA protegida monta token.
+#
+# Además: cambiar la ESPECIFICACIÓN (imagen, comando, SA...) de un workload con
+# identidad protegida solo lo pueden Argo, los controladores y los administradores.
+# CI (SA pipeline) solo anota los Deployments: spec sin cambios -> permitido.
+#
+# "Administrador" = quien podría BORRAR esta política (pregunta al RBAC con
+# `authorizer`): no tiene sentido bloquear a quien puede quitar el bloqueo.
+#
+# Es ValidatingAdmissionPolicy (CEL dentro del API server, Kubernetes >= 1.30):
+# sin operators ni webhooks que se puedan caer.
+# Aplica a los proyectos con etiqueta banco=nubebank (dev hoy; prod/DR mañana).
+#
+# Aplicar a mano como admin (es de ámbito clúster):
+#   oc apply -f plataforma/seguridad/50-admision-identidades.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nubebank-identidades-mesh
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: { banco: nubebank }
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods", "serviceaccounts/token"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "replicasets", "daemonsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    # Identidades del mesh que tienen permisos en las AuthorizationPolicy
+    # (plataforma/06-mesh-autorizacion.yaml). Servicio nuevo -> añadirlo aquí.
+    - name: protegidas
+      expression: >-
+        ['gateway', 'clientes', 'cuentas', 'transferencias', 'auditoria', 'notificaciones',
+         'mongodb-clientes', 'postgresql-cuentas', 'postgresql-transferencias',
+         'postgresql-auditoria', 'backup-bd']
+    - name: quien
+      expression: request.userInfo.username
+    - name: administrador
+      expression: >-
+        authorizer.group('admissionregistration.k8s.io').resource('validatingadmissionpolicies')
+        .name('nubebank-identidades-mesh').check('delete').allowed()
+    - name: argo
+      expression: variables.quien == 'system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller'
+    # Kasten: kanister-svc crea los pods KubeTask de los blueprints (visto en el
+    # audit log); executor-svc hace las restauraciones. Hoy ambas (y Argo) tienen
+    # permisos de clúster y pasarían igual como "administrador": se dejan
+    # explícitas para cuando se recorten esos permisos.
+    - name: kasten
+      expression: >-
+        variables.quien in ['system:serviceaccount:kasten-io:kanister-svc',
+                            'system:serviceaccount:kasten-io:executor-svc']
+    # SA de un PodSpec: serviceAccountName, o el campo antiguo serviceAccount
+    # (si no se mira también, sería una puerta trasera), o 'default'.
+    - name: saPod
+      expression: >-
+        has(object.spec.serviceAccountName) && object.spec.serviceAccountName != '' ? object.spec.serviceAccountName :
+        has(object.spec.serviceAccount) && object.spec.serviceAccount != '' ? object.spec.serviceAccount : 'default'
+    - name: plantilla
+      expression: >-
+        request.resource.resource == 'cronjobs' ? object.spec.jobTemplate.spec.template.spec : object.spec.template.spec
+    - name: saPlantilla
+      expression: >-
+        has(variables.plantilla.serviceAccountName) && variables.plantilla.serviceAccountName != '' ? variables.plantilla.serviceAccountName :
+        has(variables.plantilla.serviceAccount) && variables.plantilla.serviceAccount != '' ? variables.plantilla.serviceAccount : 'default'
+  validations:
+    # 1) Pods: cada identidad solo por su controlador
+    - expression: >-
+        request.resource.resource != 'pods' || request.operation != 'CREATE' ||
+        !(variables.saPod in variables.protegidas) || variables.administrador ||
+        (variables.saPod == 'backup-bd'
+          ? (variables.quien == 'system:serviceaccount:kube-system:job-controller' || variables.kasten)
+          : variables.quien in ['system:serviceaccount:kube-system:replicaset-controller',
+                                'system:serviceaccount:kube-system:statefulset-controller'])
+      messageExpression: >-
+        'NubeBank: la ServiceAccount ' + variables.saPod + ' es una identidad del mesh; ' +
+        variables.quien + ' no puede crear pods con ella (solo su controlador / Argo CD)'
+      reason: Forbidden
+    # 2) Entrar en pods: solo administradores (attach: builds binarios de OpenShift)
+    - expression: >-
+        request.operation != 'CONNECT' || variables.administrador ||
+        (request.subResource == 'attach' && variables.quien == 'system:serviceaccount:openshift-apiserver:openshift-apiserver-sa')
+      messageExpression: >-
+        'NubeBank: ' + request.subResource + ' en pods del banco solo para administradores (' + variables.quien + ')'
+      reason: Forbidden
+    # 3) Tokens de identidades protegidas: nadie... salvo el controlador de
+    #    OpenShift que refresca cada hora el pull secret del registry interno
+    #    (<sa>-dockercfg-*). Ese token tiene audiencia kubernetes.default.svc:
+    #    istiod exige "istio-ca" y lo rechaza (TokenReview probado 2026-12-03),
+    #    así que no sirve para conseguir un certificado del mesh.
+    - expression: >-
+        request.resource.resource != 'serviceaccounts' ||
+        !(request.name in variables.protegidas) || variables.administrador ||
+        variables.quien == 'system:serviceaccount:openshift-infra:serviceaccount-pull-secrets-controller'
+      messageExpression: >-
+        'NubeBank: no se emiten tokens de la identidad ' + request.name + ' (' + variables.quien + ')'
+      reason: Forbidden
+    # 4) Workloads con identidad protegida: crear o cambiar su spec solo la cadena legítima
+    - expression: >-
+        !(request.resource.group in ['apps', 'batch']) ||
+        !(variables.saPlantilla in variables.protegidas) ||
+        (request.operation == 'UPDATE' && object.spec == oldObject.spec) ||
+        variables.administrador || variables.argo || variables.kasten ||
+        (request.resource.resource == 'replicasets' && variables.quien == 'system:serviceaccount:kube-system:deployment-controller') ||
+        (request.resource.resource == 'jobs' && variables.quien == 'system:serviceaccount:kube-system:cronjob-controller') ||
+        (request.resource.resource == 'deployments' && variables.quien == 'system:serviceaccount:openshift-infra:image-trigger-controller')
+      messageExpression: >-
+        'NubeBank: ' + variables.quien + ' no puede crear ni cambiar la especificación de un ' +
+        request.kind.kind + ' con la identidad ' + variables.saPlantilla + ' (solo Argo CD)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nubebank-identidades-mesh
+spec:
+  policyName: nubebank-identidades-mesh
+  # Desplegada en dos pasos (2026-12-03): primero [Warn, Audit] -solo avisa y lo
+  # anota en el audit log- para ver qué flujos legítimos la disparaban (apareció
+  # el controlador de pull secrets); después [Deny, Audit].
+  validationActions: [Deny, Audit]

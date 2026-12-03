@@ -51,6 +51,8 @@ oc apply -f plataforma/mesh/00-operator-service-mesh.yaml        # esperar CSV S
 oc patch network.operator.openshift.io cluster --type=merge -p '{"spec":{"defaultNetwork":{"ovnKubernetesConfig":{"gatewayConfig":{"routingViaHost":true}}}}}'
 oc apply -f plataforma/mesh/05-permisos-argocd.yaml
 oc apply -f plataforma/mesh/10-mesh-app.yaml
+oc apply -f plataforma/seguridad/50-admision-identidades.yaml    # control de admisión (ámbito clúster)
+bash herramientas/probar-admision.sh                              # 18 "ok"
 oc get istio,istiocni,ztunnel                                    # los tres Healthy
 ```
 
@@ -183,6 +185,42 @@ Cualquiera con `create pods` en `nubebank-dev` (p. ej. la SA `pipeline` de CI) p
 cualquier SA del namespace. Aún le faltaría la contraseña de la BD, pero el cierre real es
 **control de admisión** (solo los pods de Kasten/CronJob pueden usar `backup-bd`) — pendiente.
 
+## Control de admisión: quién puede ACTUAR como un servicio (`plataforma/seguridad/50-admision-identidades.yaml`)
+
+ValidatingAdmissionPolicy (CEL dentro del API server, sin operators ni webhooks), proyectos con
+`banco=nubebank`. Aplicar a mano como admin (ámbito clúster). Cierra los tres caminos para
+hacerse pasar por una identidad protegida (las 11 SAs con permisos en las AuthorizationPolicy):
+
+| Camino | Quién puede |
+|---|---|
+| Crear un pod con esa SA | su controlador (`replicaset-` / `statefulset-controller`; `backup-bd`: `job-controller` o Kasten `kanister-svc`) |
+| Crear / cambiar la `spec` de un Deployment, StatefulSet, ReplicaSet, Job, CronJob con esa SA | Argo CD, `deployment-controller` (RS), `cronjob-controller` (Job), `image-trigger-controller` (imagen). CI solo anota: `spec` igual → permitido |
+| `exec` / `attach` / `port-forward` (en cualquier pod del banco) | solo administradores (`attach`: también el API server en builds binarios). `port-forward` además se saltaría el mesh |
+| Token de esa SA (TokenRequest) | nadie, salvo el controlador de pull secrets de OpenShift |
+
+"Administrador" = quien podría **borrar la política** (`authorizer` pregunta al RBAC): no tiene
+sentido bloquear a quien puede quitar el bloqueo. También se mira el campo antiguo
+`spec.serviceAccount` (si no, sería una puerta trasera).
+
+**Cómo se desplegó sin romper nada:** primero `validationActions: [Warn, Audit]`, y en el audit
+log (`validation.policy.admission.k8s.io/validation_failure`) aparecieron dos cosas que yo no
+había previsto:
+- `serviceaccount-pull-secrets-controller` pide cada hora tokens de TODAS las SAs (pull secret
+  `<sa>-dockercfg-*`). Permitido: el token tiene audiencia `kubernetes.default.svc` e istiod exige
+  `istio-ca` → TokenReview `authenticated=false`: no sirve para el mesh.
+- Los pods de Kasten los crea `kanister-svc`, no `executor-svc` como supuse.
+
+Matriz de pruebas (`--as` + `--dry-run=server`) en modo Deny, 2026-12-03: **18/18**. 10 flujos
+legítimos permitidos, 8 ataques de una SA `pipeline` comprometida denegados (pod con `backup-bd`,
+con el campo antiguo, Job desde el CronJob, Deployment clonado, cambiar comando, cambiar SA,
+token, exec). Reales: rollout de cuentas, Job de backup, backup de Kasten → OK; intruso → *forbidden*.
+
+**Lo que NO cubre (riesgos residuales):**
+- Argo CD y Kasten tienen permisos de clúster → pasan como administradores. Sus namespaces son
+  las joyas de la corona.
+- `pipeline` tiene el rol `edit` en `nubebank-dev`: puede **leer Secrets** (contraseñas de BD
+  sincronizadas desde Vault). Siguiente paso: RBAC mínimo para CI.
+
 ## Kasten y el mesh
 
 Los pods temporales de volcado (`KubeTask`) corren **en `nubebank-dev`**, así que entran al
@@ -199,6 +237,7 @@ del propio pod — sin privilegios; sin mesh continúa a los 15 s.
 Cualquier Job/CronJob que conecte nada más arrancar necesita lo mismo (o reintentos).
 - [x] Métricas en puerto aparte (9464) + mTLS STRICT en `nubebank-dev` — 2026-12-03
 - [x] AuthorizationPolicy por identidad (L4, denegar por defecto) — 2026-12-03
-- [ ] Control de admisión: quién puede usar cada ServiceAccount (p. ej. `backup-bd`)
+- [x] Control de admisión: quién puede actuar como cada identidad (VAP) — 2026-12-03
+- [ ] RBAC mínimo para la SA `pipeline` (hoy `edit`: lee Secrets)
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali

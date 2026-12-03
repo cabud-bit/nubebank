@@ -1,0 +1,44 @@
+#!/bin/bash
+# Matriz de pruebas de plataforma/seguridad/50-admision-identidades.yaml
+# Uso (como admin, con KUBECONFIG apuntando al clúster): bash herramientas/probar-admision.sh
+# Usa --as (suplantación) y --dry-run=server: no crea nada, salvo el exec final (true).
+# "ok" = resultado esperado; "XX" = la política no se comporta como debe.
+N=nubebank-dev; SA=system:serviceaccount
+PIPE=$SA:$N:pipeline
+pod() { # nombre sa campo(serviceAccountName|serviceAccount)
+cat <<Y
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"$1","namespace":"$N","labels":{"prueba":"admision"}},
+ "spec":{"$3":"$2","automountServiceAccountToken":false,"containers":[{"name":"c","image":"registry.redhat.io/rhel9/postgresql-15@sha256:5ce0cfc510cf65442c21c7b8cd36e8f169536cd50d0c6e1010a8d9bb8bf13ab3","command":["sleep","1"]}]}}
+Y
+}
+crear() { pod "$1" "$2" "$3" | oc create --dry-run=server -f - "${@:4}"; }
+falso() { oc get deploy -n $N cuentas -o json | python -c "import sys,json;d=json.load(sys.stdin);d['metadata']={'name':'cuentas-falso','namespace':'$N'};d.pop('status',None);print(json.dumps(d))" | oc create --dry-run=server -f - "$@"; }
+imagen() { oc get deploy -n $N cuentas -o json | python -c "import sys,json;d=json.load(sys.stdin);d['spec']['template']['spec']['containers'][0]['image']='registry.example/x@sha256:'+'0'*64;print(json.dumps(d))" | oc replace --dry-run=server -f - "$@"; }
+caso() { # esperado descripcion comando...
+  esp=$1; desc=$2; shift 2
+  out=$("$@" 2>&1); rc=$?
+  if echo "$out" | grep -q "NubeBank:"; then v=DENEGADO; elif [ $rc -eq 0 ]; then v=PERMITIDO; else v="ERROR($(echo "$out"|tail -1|cut -c1-80))"; fi
+  [ "$v" = "$esp" ] && ok="ok " || ok="XX "
+  printf '%s %-62s %s\n' "$ok" "$desc" "$v"
+}
+echo "--- Flujos legítimos"
+caso PERMITIDO "replicaset-controller crea pod sa/cuentas"        crear t1 cuentas serviceAccountName --as=$SA:kube-system:replicaset-controller
+caso PERMITIDO "statefulset-controller crea pod sa/postgresql-cuentas" crear t2 postgresql-cuentas serviceAccountName --as=$SA:kube-system:statefulset-controller
+caso PERMITIDO "job-controller crea pod sa/backup-bd"             crear t3 backup-bd serviceAccountName --as=$SA:kube-system:job-controller
+caso PERMITIDO "Kasten (kanister-svc) crea pod sa/backup-bd"                      crear t4 backup-bd serviceAccountName --as=$SA:kasten-io:kanister-svc
+caso PERMITIDO "pipeline crea pod sa/pipeline (CI)"                crear t5 pipeline serviceAccountName --as=$PIPE
+caso PERMITIDO "pipeline anota deploy/cuentas (CI desplegar)"      oc annotate --dry-run=server -n $N deploy/cuentas prueba=1 --overwrite --as=$PIPE
+caso PERMITIDO "cronjob-controller crea Job backup-cuentas"        oc create job --dry-run=server -n $N --from=cronjob/backup-cuentas tprueba --as=$SA:kube-system:cronjob-controller
+caso PERMITIDO "image-trigger-controller cambia imagen de cuentas" imagen --as=$SA:openshift-infra:image-trigger-controller
+caso PERMITIDO "Argo cambia spec de deploy/cuentas"                oc set env --dry-run=server -n $N deploy/cuentas PRUEBA=1 --as=$SA:openshift-gitops:openshift-gitops-argocd-application-controller
+caso PERMITIDO "admin crea pod sa/backup-bd (emergencia)"          crear t6 backup-bd serviceAccountName
+echo "--- Ataques (SA pipeline comprometida)"
+caso DENEGADO  "pipeline crea pod sa/backup-bd"                    crear t7 backup-bd serviceAccountName --as=$PIPE
+caso DENEGADO  "pipeline crea pod con campo antiguo serviceAccount" crear t8 cuentas serviceAccount --as=$PIPE
+caso DENEGADO  "pipeline crea Job desde cronjob backup-cuentas"    oc create job --dry-run=server -n $N --from=cronjob/backup-cuentas tprueba2 --as=$PIPE
+caso DENEGADO  "pipeline crea deployment con sa/cuentas"           falso --as=$PIPE
+caso DENEGADO  "pipeline cambia el comando de deploy/cuentas"     oc set env --dry-run=server -n $N deploy/cuentas PRUEBA=1 --as=$PIPE
+caso DENEGADO  "pipeline cambia la SA de deploy/clientes a cuentas" oc set serviceaccount --dry-run=server -n $N deploy/clientes cuentas --as=$PIPE
+caso DENEGADO  "pipeline pide token de sa/cuentas"                 oc create token -n $N cuentas --duration=10m --as=$PIPE
+P=$(oc get pod -n $N -l app.kubernetes.io/name=cuentas -o jsonpath='{.items[0].metadata.name}')
+caso DENEGADO  "pipeline hace exec en un pod de cuentas"           oc exec -n $N $P --as=$PIPE -- true
