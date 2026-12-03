@@ -58,7 +58,7 @@ const vista = (t, eventos) => ({
 
 const app = express();
 app.use(metricas.medirHttp);   // latencia y conteo de cada petición
-metricas.exponer(app);        // GET /metrics para Prometheus
+metricas.exponer();           // GET /metrics en el puerto 9464 (aparte de la API)
 app.use(express.json({ limit: "20kb" }));
 
 app.use((req, res, next) => {

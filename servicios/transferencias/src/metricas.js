@@ -13,6 +13,7 @@
 // URL real (/api/cuentas/NB2321475829): con millones de cuentas, Prometheus
 // moriría. Nunca uses ids, emails o montos como etiqueta.
 
+const http = require("node:http");
 const client = require("prom-client");
 
 const registro = new client.Registry();
@@ -27,9 +28,9 @@ const duracionHttp = new client.Histogram({
   registers: [registro],
 });
 
-// Middleware: mide cada petición (salvo /metrics y las sondas de salud).
+// Middleware: mide cada petición (salvo las sondas de salud).
 function medirHttp(req, res, next) {
-  if (req.path === "/metrics" || req.path.startsWith("/salud")) return next();
+  if (req.path.startsWith("/salud")) return next();
   const fin = duracionHttp.startTimer();
   res.on("finish", () => {
     const ruta = req.route ? (req.baseUrl || "") + req.route.path : (res.statusCode === 404 ? "no-encontrada" : "estatico");
@@ -38,12 +39,30 @@ function medirHttp(req, res, next) {
   next();
 }
 
-// GET /metrics (solo accesible dentro del clúster: el gateway no lo publica).
-function exponer(app) {
-  app.get("/metrics", async (req, res) => {
-    res.set("Content-Type", registro.contentType);
-    res.end(await registro.metrics());
+// GET /metrics en un PUERTO APARTE (fase 10, Service Mesh): PUERTO_METRICAS, 9464.
+// ¿Por qué no en el 8080 de la API? Con mTLS STRICT la API solo acepta tráfico
+// cifrado del mesh, pero Prometheus está FUERA del mesh y raspa en claro. Si
+// compartieran puerto, abrirlo a Prometheus lo abriría a cualquiera. Separados:
+//   8080 (API)      -> solo mTLS (STRICT)
+//   9464 (métricas) -> en claro, y la NetworkPolicy solo deja entrar a Prometheus
+// Es la separación clásica de plano de datos y plano de gestión.
+// Servidor http nativo (sin Express): no hereda middlewares, rutas ni errores de la API.
+function exponer() {
+  const puerto = Number(process.env.PUERTO_METRICAS || 9464);
+  const servidor = http.createServer(async (req, res) => {
+    if (req.method !== "GET" || req.url.split("?")[0] !== "/metrics") {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      res.writeHead(200, { "Content-Type": registro.contentType });
+      res.end(await registro.metrics());
+    } catch {
+      res.writeHead(500).end();
+    }
   });
+  servidor.listen(puerto);
+  return servidor;
 }
 
 // Contador con etiquetas. "iniciales": combinaciones de etiquetas que se crean en 0

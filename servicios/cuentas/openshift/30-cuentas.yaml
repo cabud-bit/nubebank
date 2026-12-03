@@ -62,6 +62,8 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 9464      # métricas, aparte de la API (fase 10, mesh STRICT)
+              name: metricas
           envFrom:
             - configMapRef: { name: cuentas-config }
           env:
@@ -116,6 +118,9 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    - name: metricas
+      port: 9464
+      targetPort: metricas
 ---
 # (Fase 4) Sin Route propia: se accede SOLO a través del API Gateway.
 #   API:          https://api-nubebank-dev.apps-crc.testing/api/cuentas

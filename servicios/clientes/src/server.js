@@ -109,7 +109,7 @@ const filtroId = (id) => (ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { n
 // ---------- App ----------
 const app = express();
 app.use(metricas.medirHttp);   // latencia y conteo de cada petición
-metricas.exponer(app);        // GET /metrics para Prometheus
+metricas.exponer();           // GET /metrics en el puerto 9464 (aparte de la API)
 app.use(express.json({ limit: "20kb" }));
 
 // Id de correlación: si viene de otro servicio se respeta; si no, se crea.

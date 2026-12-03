@@ -41,7 +41,7 @@ spec:
       containers:
         - name: auditoria
           image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria:latest
-          ports: [{ containerPort: 8080, name: http }]
+          ports: [{ containerPort: 8080, name: http }, { containerPort: 9464, name: metricas }]   # métricas aparte (fase 10)
           env:
             - { name: PGHOST, value: postgresql-auditoria }
             - name: PGUSER
@@ -88,4 +88,4 @@ metadata:
   labels: { app.kubernetes.io/name: auditoria, app.kubernetes.io/part-of: nubebank }
 spec:
   selector: { app.kubernetes.io/name: auditoria }
-  ports: [{ name: http, port: 8080, targetPort: http }]
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: metricas, port: 9464, targetPort: metricas }]

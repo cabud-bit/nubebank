@@ -63,6 +63,8 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 9464      # métricas, aparte de la API (fase 10, mesh STRICT)
+              name: metricas
           envFrom:
             - configMapRef: { name: transferencias-config }
           env:
@@ -124,3 +126,6 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    - name: metricas
+      port: 9464
+      targetPort: metricas

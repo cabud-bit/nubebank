@@ -37,7 +37,7 @@ spec:
       containers:
         - name: notificaciones
           image: image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones:latest
-          ports: [{ containerPort: 8080, name: http }]
+          ports: [{ containerPort: 8080, name: http }, { containerPort: 9464, name: metricas }]   # métricas aparte (fase 10)
           env:
             - { name: KAFKA_BOOTSTRAP, value: "nubebank-kafka-bootstrap.nubebank-eventos.svc:9092" }
             - { name: KAFKA_TOPIC, value: transferencias.eventos }
@@ -72,4 +72,4 @@ metadata:
   labels: { app.kubernetes.io/name: notificaciones, app.kubernetes.io/part-of: nubebank }
 spec:
   selector: { app.kubernetes.io/name: notificaciones }
-  ports: [{ name: http, port: 8080, targetPort: http }]
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: metricas, port: 9464, targetPort: metricas }]

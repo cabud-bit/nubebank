@@ -107,7 +107,7 @@ async function iniciarConsumidor() {
 // ---------- API ----------
 const app = express();
 app.use(metricas.medirHttp);   // latencia y conteo de cada petición
-metricas.exponer(app);        // GET /metrics para Prometheus
+metricas.exponer();           // GET /metrics en el puerto 9464 (aparte de la API)
 app.get("/salud/vivo", (req, res) => res.json({ estado: "vivo" }));
 app.get("/salud/listo", (req, res) => res.json({ estado: "listo" }));
 app.get("/api/notificaciones/info", (req, res) =>

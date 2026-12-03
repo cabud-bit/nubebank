@@ -2,8 +2,10 @@
 #  QUÉ raspa Prometheus (ServiceMonitor / PodMonitor)
 # =====================================================================
 # Un ServiceMonitor le dice a Prometheus: "busca los Services con estas
-# etiquetas y raspa su puerto 'http' en /metrics cada 30 s". Si mañana se
+# etiquetas y raspa su puerto 'metricas' en /metrics cada 30 s". Si mañana se
 # agrega un servicio con las mismas etiquetas, se monitorea solo.
+# Fase 10: las métricas salieron del 8080 de la API a su propio puerto (9464)
+# para que la API pueda exigir mTLS STRICT; Prometheus está fuera del mesh.
 
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -19,7 +21,7 @@ spec:
         operator: In
         values: [clientes, cuentas, transferencias, auditoria, notificaciones]
   endpoints:
-    - port: http
+    - port: metricas
       path: /metrics
       interval: 30s
 ---
@@ -58,4 +60,4 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels: { network.openshift.io/policy-group: monitoring }
-      ports: [{ port: 8080, protocol: TCP }]
+      ports: [{ port: 9464, protocol: TCP }]   # solo el puerto de métricas: la API (8080) ya no
