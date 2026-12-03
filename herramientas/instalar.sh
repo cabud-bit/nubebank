@@ -283,6 +283,10 @@ fase_vault_inicializar() {
   fi
 }
 
+# Fase "abrir" (no va en la instalación): solo abrir Vault tras un reinicio.
+#   bash herramientas/instalar.sh abrir
+fase_abrir() { log "Abrir Vault"; vault_abrir; }
+
 # ---------------------------------------------------------------------
 # Fase "firmas": solo se ejecutan imágenes firmadas por el Chains de ESTE clúster
 # ---------------------------------------------------------------------

@@ -1,0 +1,268 @@
+# =====================================================================
+#  Servidor NubeBank: RHEL (VM de Proxmox) -> CRC -> banco verificado
+# =====================================================================
+# Un playbook idempotente: se puede repetir; lo que ya está, se deja.
+#   1. Comprueba el servidor (RHEL, KVM anidado, memoria, disco).
+#   2. Prepara el sistema (paquetes, usuario "crc", arranque automático).
+#   3. Instala y arranca CRC con la versión FIJADA (la misma que el portátil).
+#   4. Clona el repositorio y ejecuta herramientas/instalar.sh.
+#   5. Repite herramientas/verificar.sh hasta que salga en verde.
+#
+# Uso (ver servidor/README.md):
+#   ansible-playbook -i inventario.ini crc.yml
+#   ansible-playbook -i inventario.ini crc.yml -e crc_perfil=completo
+#
+# Solo módulos ansible.builtin: no hace falta instalar colecciones.
+- name: Servidor NubeBank con CRC
+  hosts: servidores_crc
+  become: true
+  vars:
+    crc_version: "2.65.0"                 # misma que el portátil (OpenShift 5.0.0)
+    crc_usuario: crc                      # CRC se niega a correr como root
+    crc_perfil: alumno                    # alumno | completo
+    crc_sin: "-"                          # piezas omitidas: "-" o "kasten,cumplimiento,monitoreo"
+    repo_url: https://github.com/cabud-bit/nubebank.git
+    repo_rama: main
+    # Pull secret: descargado por ti de console.redhat.com/openshift/create/local
+    # y copiado al servidor. NUNCA en Git.
+    pull_secret: /root/pull-secret.txt
+    # Tamaño de la VM de OpenShift según el perfil (MiB, vCPU, GiB)
+    tallas:
+      alumno:   { memoria: 20480, cpus: 8,  disco: 100 }
+      completo: { memoria: 32768, cpus: 12, disco: 160 }
+    talla: "{{ tallas[crc_perfil] }}"
+    casa: "/home/{{ crc_usuario }}"
+    crc_url: "https://mirror.openshift.com/pub/openshift-v4/clients/crc/{{ crc_version }}"
+
+  tasks:
+    # -----------------------------------------------------------------
+    # 1. ¿Sirve este servidor?
+    # -----------------------------------------------------------------
+    - name: Comprobar sistema operativo
+      ansible.builtin.assert:
+        that: ansible_distribution == "RedHat" and ansible_distribution_major_version | int >= 9
+        fail_msg: "Hace falta RHEL 9 o 10 (encontrado: {{ ansible_distribution }} {{ ansible_distribution_version }})"
+
+    - name: Comprobar perfil
+      ansible.builtin.assert:
+        that: crc_perfil in tallas
+        fail_msg: "crc_perfil debe ser alumno o completo"
+
+    - name: ¿Hay virtualización anidada? (CRC levanta su propia VM)
+      ansible.builtin.stat:
+        path: /dev/kvm
+      register: kvm
+
+    - name: Exigir KVM
+      ansible.builtin.assert:
+        that: kvm.stat.exists
+        fail_msg: >-
+          No existe /dev/kvm: la VM no tiene virtualización anidada. En Proxmox:
+          CPU type = host en la VM, y en el nodo nested=1 en kvm_intel/kvm_amd
+          (ver servidor/README.md). Apaga y enciende la VM después.
+
+    - name: Exigir memoria (OpenShift + ~4 GB para RHEL)
+      ansible.builtin.assert:
+        that: ansible_memtotal_mb >= talla.memoria + 4000
+        fail_msg: "Perfil {{ crc_perfil }}: hacen falta ~{{ ((talla.memoria + 4096) / 1024) | round(0) }} GB de RAM; hay {{ (ansible_memtotal_mb / 1024) | round(1) }} GB"
+
+    - name: Exigir disco libre en /home
+      ansible.builtin.assert:
+        that: >-
+          (ansible_mounts | selectattr('mount', 'in', ['/home', '/']) | map(attribute='size_available') | max)
+          >= (talla.disco + 20) * 1024 * 1024 * 1024
+        fail_msg: "Hacen falta ~{{ talla.disco + 20 }} GB libres en /home (o /)"
+
+    - name: Exigir el pull secret
+      ansible.builtin.stat:
+        path: "{{ pull_secret }}"
+      register: ps
+    - ansible.builtin.assert:
+        that: ps.stat.exists
+        fail_msg: "Falta {{ pull_secret }} (descárgalo de console.redhat.com/openshift/create/local)"
+
+    # -----------------------------------------------------------------
+    # 2. Sistema
+    # -----------------------------------------------------------------
+    - name: Paquetes (virtualización, red, herramientas del instalador)
+      ansible.builtin.dnf:
+        name: [qemu-kvm, libvirt, NetworkManager, git, tar, xz, curl, acl]
+        state: present
+
+    - name: libvirt en marcha
+      ansible.builtin.systemd_service:
+        name: libvirtd
+        enabled: true
+        state: started
+      failed_when: false            # en RHEL 10 pueden ser los demonios modulares (virtqemud): crc setup lo resuelve
+
+    - name: Usuario {{ crc_usuario }}
+      ansible.builtin.user:
+        name: "{{ crc_usuario }}"
+        groups: [libvirt]
+        append: true
+        shell: /bin/bash
+      register: usuario
+
+    # crc setup configura red/DNS/libvirt con sudo. Es un servidor de laboratorio
+    # dedicado: sudo sin contraseña SOLO para este usuario.
+    - name: sudo para {{ crc_usuario }} (lo exige crc setup)
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/{{ crc_usuario }}"
+        content: "{{ crc_usuario }} ALL=(ALL) NOPASSWD: ALL\n"
+        mode: "0440"
+        validate: visudo -cf %s
+
+    # CRC usa servicios systemd DE USUARIO (crc-daemon): necesitan que la sesión
+    # del usuario exista aunque nadie haya entrado (linger).
+    - name: Sesión permanente del usuario (linger)
+      ansible.builtin.command: loginctl enable-linger {{ crc_usuario }}
+      args:
+        creates: "/var/lib/systemd/linger/{{ crc_usuario }}"
+
+    - name: Pull secret para el usuario {{ crc_usuario }}
+      ansible.builtin.copy:
+        src: "{{ pull_secret }}"
+        remote_src: true
+        dest: "{{ casa }}/.pull-secret.txt"
+        owner: "{{ crc_usuario }}"
+        mode: "0600"
+
+    # -----------------------------------------------------------------
+    # 3. CRC
+    # -----------------------------------------------------------------
+    - name: Descargar CRC {{ crc_version }} (verificando sha256)
+      ansible.builtin.get_url:
+        url: "{{ crc_url }}/crc-linux-amd64.tar.xz"
+        checksum: "sha256:{{ crc_url }}/sha256sum.txt"
+        dest: "/opt/crc-{{ crc_version }}.tar.xz"
+        mode: "0644"
+
+    - name: Extraer CRC
+      ansible.builtin.unarchive:
+        src: "/opt/crc-{{ crc_version }}.tar.xz"
+        remote_src: true
+        dest: /opt
+        creates: "/opt/crc-linux-{{ crc_version }}-amd64/crc"
+
+    - name: crc en el PATH
+      ansible.builtin.file:
+        src: "/opt/crc-linux-{{ crc_version }}-amd64/crc"
+        dest: /usr/local/bin/crc
+        state: link
+        force: true
+
+    - name: Pasos como {{ crc_usuario }}
+      become_user: "{{ crc_usuario }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ usuario.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ usuario.uid }}/bus"
+        PATH: "{{ casa }}/.crc/bin/oc:/usr/local/bin:/usr/bin:/bin"
+        KUBECONFIG: "{{ casa }}/.crc/machines/crc/kubeconfig"
+      block:
+        - name: Configuración de CRC
+          ansible.builtin.command: crc config set {{ item.k }} {{ item.v }}
+          loop:
+            - { k: consent-telemetry,         v: "no" }
+            - { k: memory,                    v: "{{ talla.memoria }}" }
+            - { k: cpus,                      v: "{{ talla.cpus }}" }
+            - { k: disk-size,                 v: "{{ talla.disco }}" }
+            - { k: enable-cluster-monitoring, v: "{{ 'false' if 'monitoreo' in crc_sin else 'true' }}" }
+            - { k: pull-secret-file,          v: "{{ casa }}/.pull-secret.txt" }
+          changed_when: false
+
+        - name: crc setup (red, DNS, libvirt; descarga el bundle de OpenShift)
+          ansible.builtin.command: crc setup
+          async: 3600
+          poll: 30
+          changed_when: false
+
+        - name: Estado de CRC
+          ansible.builtin.command: crc status -o json
+          register: estado
+          failed_when: false
+          changed_when: false
+
+        - name: crc start (15-30 min la primera vez)
+          ansible.builtin.command: crc start
+          when: estado.stdout is not search('"openshiftStatus":\s*"Running"')
+          async: 3600
+          poll: 30
+
+        - name: Esperar a la API de OpenShift
+          ansible.builtin.command: oc get --raw /readyz
+          register: api
+          until: api.rc == 0
+          retries: 60
+          delay: 10
+          changed_when: false
+
+        # -------------------------------------------------------------
+        # 4. NubeBank
+        # -------------------------------------------------------------
+        - name: Clonar el repositorio
+          ansible.builtin.git:
+            repo: "{{ repo_url }}"
+            dest: "{{ casa }}/nubebank"
+            version: "{{ repo_rama }}"
+            update: true
+
+        - name: herramientas/instalar.sh (idempotente; 20-40 min la primera vez)
+          ansible.builtin.command:
+            cmd: bash herramientas/instalar.sh --perfil {{ crc_perfil }} --sin {{ crc_sin }}
+            chdir: "{{ casa }}/nubebank"
+          async: 5400
+          poll: 30
+          register: instalacion
+          changed_when: false
+
+        # Tras una instalación nueva aún se construyen las imágenes (cola de CI) y
+        # se sincronizan las Applications: se reintenta hasta que todo esté verde.
+        - name: herramientas/verificar.sh hasta verde (máx. ~60 min)
+          ansible.builtin.command:
+            cmd: bash herramientas/verificar.sh
+            chdir: "{{ casa }}/nubebank"
+          register: verificacion
+          until: verificacion.rc == 0
+          retries: 20
+          delay: 180
+          changed_when: false
+
+    - name: Resultado de la verificación
+      ansible.builtin.debug:
+        msg: "{{ verificacion.stdout_lines[-3:] }}"
+
+    # -----------------------------------------------------------------
+    # 5. Arranque automático al encender el servidor
+    # -----------------------------------------------------------------
+    # Vault queda SELLADO tras cada arranque: abrirlo es un acto tuyo
+    # (bash herramientas/instalar.sh abrir), no del servidor. Ver README.
+    - name: Servicio crc-arrancar
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/crc-arrancar.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=CRC (OpenShift Local) de NubeBank
+          After=network-online.target libvirtd.service systemd-user-sessions.service
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=true
+          User={{ crc_usuario }}
+          Environment=XDG_RUNTIME_DIR=/run/user/{{ usuario.uid }}
+          Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ usuario.uid }}/bus
+          ExecStart=/usr/local/bin/crc start
+          ExecStop=/usr/local/bin/crc stop
+          TimeoutStartSec=1800
+          TimeoutStopSec=600
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Activar crc-arrancar (sin arrancarlo ahora, ya está en marcha)
+      ansible.builtin.systemd_service:
+        name: crc-arrancar
+        enabled: true
+        daemon_reload: true

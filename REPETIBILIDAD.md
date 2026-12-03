@@ -59,14 +59,20 @@ Cada fase espera a lo anterior (CSV `Succeeded`, CRDs, namespaces, pods): nada d
   seguridad es **idéntica** al perfil completo. `--perfil completo`: réplicas de producción.
 - `--sin kasten,cumplimiento,monitoreo`: piezas que no se instalan. Ambos se recuerdan en el clúster.
 
-## 5. Particular de CRC
+## 5. Servidores (RHEL en Proxmox)
+
+`servidor/crc.yml` (Ansible, solo módulos builtin): valida la VM (KVM anidado, RAM, disco),
+instala CRC con versión fijada y sha256, ejecuta `instalar.sh` y repite `verificar.sh` hasta
+verde. Acceso solo por SSH + túnel SOCKS. Ver [servidor/README.md](servidor/README.md).
+
+## 6. Particular de CRC
 
 - Portátil de 32 GB: `crc config set memory 20480`, `cpus 8`, `disk-size 100`,
   `enable-cluster-monitoring true` (ver README).
 - La NetworkPolicy de `hostpath-provisioner` solo se aplica si existe ese componente.
 - Suspender el PC deja OpenShift "Unreachable": `herramientas/crc-arrancar.ps1`.
 
-## 6. Verificación (`herramientas/verificar.sh`)
+## 7. Verificación (`herramientas/verificar.sh`)
 
 - [x] Argo: todas las Applications `Synced Healthy`
 - [x] Deployments/StatefulSets listos; Kafka `Ready`
