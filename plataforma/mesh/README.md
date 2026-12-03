@@ -94,6 +94,40 @@ certificados). Cumplen la regla de cumplimiento "toda namespace con NetworkPolic
       compartían `.../sa/default`): SAs `gateway`, `postgresql-*`, `mongodb-clientes`, `backup-bd`
 - [x] Backups de Kasten dentro del mesh (ver abajo); backup completo OK por mTLS
 
+## mTLS STRICT (`plataforma/06-mesh-politicas.yaml`, Argo CD)
+
+STRICT = solo se aceptan conexiones mTLS del mesh. Dos clientes legítimos están FUERA del mesh
+y tienen excepción **por puerto**, no por pod:
+
+| Cliente | Destino | Por qué en claro |
+|---|---|---|
+| Router de OpenShift | `gateway:8080` | Entrada desde Internet (el TLS público termina en el router) |
+| Prometheus (user workload) | apps `:9464` | Solo métricas |
+
+Para poder hacerlo, **las métricas salieron del 8080 de la API a su propio puerto 9464**
+(`src/metricas.js`, servidor http nativo; `/metrics` en el 8080 ahora da 404). Si compartieran
+puerto, abrir `/metrics` a Prometheus abriría la API a cualquiera: separar plano de datos y de
+gestión. `PeerAuthentication.selector` solo admite `matchLabels`: una política por
+`app.kubernetes.io/component` (`api`, `consumidor`). Las BDs no tienen excepción.
+
+### Experimento: intruso con la etiqueta correcta (2026-12-03)
+
+Pod fuera del mesh (`istio.io/dataplane-mode: none`) con la etiqueta `nubebank.io/rol: backup`,
+que la NetworkPolicy `permitir-backup-a-postgresql` deja pasar:
+
+| | `pg_isready -h postgresql-cuentas` |
+|---|---|
+| Antes (PERMISSIVE) | `accepting connections` — la NetworkPolicy solo mira etiquetas |
+| Después (STRICT) | `no response`; ztunnel: `explicitly denied by: istio-system/istio_converted_static_strict` |
+
+Tráfico legítimo tras STRICT: router→gateway 200, gateway→cuentas/transferencias y
+transferencias→PostgreSQL por mTLS, Prometheus `up=1` en los 9 pods por el 9464, 0 errores.
+
+**Lección (error mío en el primer intento):** el intruso llevaba primero `app.kubernetes.io/name:
+gateway` creyendo que, sin puerto llamado `http`, el Service no lo incluiría. **Sí lo incluyó** en
+sus endpoints (~1 min, el router podía mandarle peticiones reales). Para experimentos, usar
+etiquetas que **ningún Service** seleccione.
+
 ## Kasten y el mesh
 
 Los pods temporales de volcado (`KubeTask`) corren **en `nubebank-dev`**, así que entran al
@@ -108,6 +142,7 @@ servicios tardan segundos en abrir su primera conexión y no lo notan; `pg_dump`
 esperar a ver el puerto 15008 de ztunnel (hex `3AA0`, estado `0A` LISTEN) en `/proc/net/tcp`
 del propio pod — sin privilegios; sin mesh continúa a los 15 s.
 Cualquier Job/CronJob que conecte nada más arrancar necesita lo mismo (o reintentos).
-- [ ] mTLS STRICT + AuthorizationPolicy por identidad (decidir caso Kasten → BDs)
+- [x] Métricas en puerto aparte (9464) + mTLS STRICT en `nubebank-dev` — 2026-12-03
+- [ ] AuthorizationPolicy por identidad (quién → quién, como las NetworkPolicies pero por SPIFFE)
 - [ ] Waypoint en `cuentas` (L7)
 - [ ] Kiali
