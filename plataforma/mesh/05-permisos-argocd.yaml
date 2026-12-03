@@ -1,0 +1,35 @@
+# =====================================================================
+#  Fase 10 - Service Mesh: permisos extra para que Argo CD gestione el mesh
+# =====================================================================
+# Los recursos del plano de control (Istio, IstioCNI, ZTunnel) son de
+# ÁMBITO CLÚSTER (no viven en un namespace): Argo CD no puede crearlos
+# por defecto. Se le dan SOLO esos tipos (mínimo privilegio), no cluster-admin.
+#
+# FUERA de Argo CD (Argo no puede darse permisos a sí mismo). Aplicar a mano
+# como admin en cada clúster, ANTES de crear la Application del mesh:
+#   oc apply -f plataforma/mesh/05-permisos-argocd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argocd-gestionar-mesh
+  labels:
+    app.kubernetes.io/part-of: nubebank
+rules:
+  - apiGroups: ["sailoperator.io"]
+    resources: ["istios", "istiocnis", "ztunnels"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argocd-gestionar-mesh
+  labels:
+    app.kubernetes.io/part-of: nubebank
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argocd-gestionar-mesh
+subjects:
+  - kind: ServiceAccount
+    name: openshift-gitops-argocd-application-controller
+    namespace: openshift-gitops

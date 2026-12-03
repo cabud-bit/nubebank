@@ -1,0 +1,82 @@
+# =====================================================================
+#  Fase 10 - Service Mesh (modo AMBIENT): plano de control
+# =====================================================================
+# Tres piezas, cada una en su namespace (como recomienda Red Hat):
+#
+#   IstioCNI  (istio-cni)   DaemonSet en cada nodo. Cuando un pod de un
+#                           namespace enrolado arranca, redirige su tráfico
+#                           hacia el ztunnel del nodo (reglas de red dentro
+#                           del pod). Las apps no se enteran.
+#   Istio     (istio-system) istiod: la "autoridad". Emite los certificados
+#                           de identidad (SPIFFE) de cada ServiceAccount y
+#                           reparte la configuración y las políticas.
+#   ZTunnel   (ztunnel)     DaemonSet en cada nodo: proxy L4 compartido.
+#                           Cifra con mTLS todo el tráfico entre pods
+#                           enrolados (túnel HBONE, puerto 15008) y aplica
+#                           AuthorizationPolicies de capa 4 (quién -> quién).
+#
+# Versión de Istio FIJADA (v1.31.4, la que trae OSSM 3.5.1). Para subirla:
+# cambiar aquí + commit (updateStrategy InPlace: istiod se reemplaza en sitio).
+#
+# Lo gestiona Argo CD (Application nubebank-mesh, ver ../10-mesh-app.yaml).
+# Requisitos previos (a mano, como admin):
+#   - Operator:      plataforma/mesh/00-operator-service-mesh.yaml
+#   - Permisos Argo: plataforma/mesh/05-permisos-argocd.yaml
+#   - Red OVN-Kubernetes en modo "local gateway" (routingViaHost: true),
+#     obligatorio para que las sondas de los pods ambient funcionen.
+#     Ver plataforma/mesh/README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: istio-system
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: istio-cni
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ztunnel
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: sailoperator.io/v1
+kind: IstioCNI
+metadata:
+  name: default
+spec:
+  version: v1.31.4
+  namespace: istio-cni
+  profile: ambient
+---
+apiVersion: sailoperator.io/v1
+kind: Istio
+metadata:
+  name: default
+spec:
+  version: v1.31.4
+  namespace: istio-system
+  profile: ambient
+  updateStrategy:
+    type: InPlace
+  values:
+    pilot:
+      # ztunnel vive en su propio namespace: istiod solo aceptará que un
+      # ztunnel le pida certificados "en nombre de" los pods si viene de aquí.
+      trustedZtunnelNamespace: ztunnel
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+---
+apiVersion: sailoperator.io/v1
+kind: ZTunnel
+metadata:
+  name: default
+spec:
+  version: v1.31.4
+  namespace: ztunnel

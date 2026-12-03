@@ -1,0 +1,24 @@
+# =====================================================================
+#  Operator de Red Hat OpenShift Service Mesh 3 (basado en Istio / Sail)
+# =====================================================================
+# Se aplica A MANO como admin (igual que el resto de operators: quedan
+# fuera de Argo CD porque Argo los necesita antes de poder sincronizar
+# los recursos que ellos definen).
+#
+# Canal FIJO stable-3.5 (no "stable"): en un banco las subidas de versión
+# del mesh se planifican; con "stable" saltaría de 3.5 a 3.6 solo.
+# installPlanApproval Manual sería aún más estricto; aquí Automatic para
+# recibir parches 3.5.x sin intervención.
+#
+#   oc apply -f plataforma/mesh/00-operator-service-mesh.yaml
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: servicemeshoperator3
+  namespace: openshift-operators      # OperatorGroup global ya existente
+spec:
+  channel: stable-3.5
+  name: servicemeshoperator3
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
