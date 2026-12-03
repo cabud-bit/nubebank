@@ -51,6 +51,8 @@ spec:
             app.kubernetes.io/part-of: nubebank
         spec:
           restartPolicy: Never
+          serviceAccountName: backup-bd        # identidad en el mesh (fase 10), igual que Kasten
+          automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
             seccompProfile: { type: RuntimeDefault }
@@ -65,6 +67,13 @@ spec:
               args:
                 - |
                   set -euo pipefail
+                  # Esperar a estar DENTRO del Service Mesh (ver plataforma/mesh/README.md):
+                  # istio-cni enrola el pod unos ms después de arrancar y una conexión
+                  # abierta antes la corta ztunnel. Señal: puerto 15008 (hex 3AA0) en escucha.
+                  for i in $(seq 1 15); do
+                    grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && { echo "Dentro del mesh"; break; }
+                    sleep 1
+                  done
                   # Restos de intentos fallidos (p. ej. un corte de luz a mitad de backup).
                   # Seguro: concurrencyPolicy Forbid garantiza que no hay otro backup en curso.
                   rm -f /backups/*.tmp
