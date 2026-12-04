@@ -40,6 +40,11 @@ const pool = new Pool({
 // error no capturado y MATA el proceso. El pool ya descarta esa conexión y
 // abrirá otra en la siguiente consulta: basta con registrarlo.
 pool.on("error", (err) => log("warn", "conexión inactiva de PostgreSQL perdida", { error: err.message }));
+// Una conexión EN USO (pool.connect()) que muere entre dos consultas emite
+// 'error' en ESE cliente, sin el manejador del pool: el proceso caería
+// (le pasó a transferencias el 2026-12-04). Con esto, la siguiente consulta
+// falla dentro del try/catch y release() descarta la conexión.
+pool.on("connect", (c) => c.on("error", (err) => log("warn", "conexión en uso de PostgreSQL perdida", { error: err.message })));
 const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS eventos (
   id               TEXT PRIMARY KEY,          -- id del evento: la base de la idempotencia

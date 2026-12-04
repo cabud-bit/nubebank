@@ -19,6 +19,13 @@ const pool = new Pool({
 // error no capturado y MATA el proceso. El pool ya descarta esa conexión y
 // abrirá otra en la siguiente consulta: basta con registrarlo.
 pool.on("error", (err) => console.error(JSON.stringify({ nivel: "warn", msg: "conexión inactiva de PostgreSQL perdida", error: err.message })));
+// Y una conexión EN USO (sacada con pool.connect(): outbox, recuperador,
+// migración) también: si muere entre dos consultas (p. ej. mientras se publica
+// en Kafka), pg emite 'error' en ESE cliente, que no tiene el manejador del
+// pool. Pasó el 2026-12-04 al reenrolar los pods en el mesh: las 2 réplicas
+// cayeron con "Unhandled 'error' event". Con este manejador la siguiente
+// consulta falla (la captura el try/catch) y release() descarta la conexión.
+pool.on("connect", (c) => c.on("error", (err) => console.error(JSON.stringify({ nivel: "warn", msg: "conexión en uso de PostgreSQL perdida", error: err.message }))));
 
 // La transferencia es una MÁQUINA DE ESTADOS persistida. Si el pod muere
 // a mitad de camino, el estado guardado dice exactamente dónde retomar.
