@@ -1,6 +1,6 @@
 {
   "name": "nubebank-asistente",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "NubeBank (ficticio) - Asistente conversacional (Ollama) que consulta el banco con los permisos del usuario",
   "main": "src/server.js",
   "private": true,

@@ -40,6 +40,15 @@ una llamada, la API responde 403/404 con su token. La segunda es la que de verda
 - **Red de salida restringida** (primer servicio del banco con lista de permitidos de salida):
   solo las 4 APIs, Keycloak, DNS y Ollama:11434. Si alguien lo manipulara, no podría enviar datos
   a ningún otro sitio. Entrada: solo el gateway. Mesh: AuthorizationPolicy propia.
+- **Cifras verificadas** ([src/verificacion.js](src/verificacion.js)): cada monto de la respuesta
+  (`$…`, `US$…`) debe aparecer **tal cual** en los resultados de herramientas de esa misma pregunta
+  (o en la pregunta del usuario). Si no, el modelo recibe un aviso y un reintento; si insiste, la
+  respuesta no se muestra y se dice "no pude verificar". Caso que lo motivó: tras `buscar_clientes`,
+  a la pregunta "¿cuánto dinero tiene?" el modelo respondió `$12.450,00` y `US$5.200,00` **sin
+  llamar a ninguna herramienta** (no tenía el número de cliente, porque la historia no conserva los
+  resultados de turnos anteriores). La instrucción "nunca inventes cifras" no bastó: un prompt es
+  una petición, la verificación es un control. Métrica:
+  `nubebank_asistente_cifras_inventadas_total{desenlace="corregida|bloqueada"}`.
 - **Web**: las respuestas se pintan como texto (`textContent`), nunca HTML.
 - **Límites**: 12 preguntas/min por IP (gateway), 4 rondas de herramientas, 1000 caracteres por mensaje.
 - **Registro**: cada herramienta ejecutada (usuario, herramienta, argumentos, resultado) va al log,
