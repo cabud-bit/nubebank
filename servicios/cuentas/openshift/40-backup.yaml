@@ -74,6 +74,17 @@ spec:
                     grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && { echo "Dentro del mesh"; break; }
                     sleep 1
                   done
+                  # Esperar a que PostgreSQL responda (hasta 5 min). Si el clúster estuvo
+                  # apagado a las 03:00, el CronJob lanza el backup pendiente JUSTO al
+                  # arrancar el nodo, cuando aún no hay DNS ni base de datos: sin esta
+                  # espera, los 3 intentos (backoffLimit 2) se gastan en ~1 minuto.
+                  # (Pasó el 2026-12-04: "could not translate host name" y luego
+                  #  "server closed the connection unexpectedly".)
+                  for i in $(seq 1 60); do
+                    pg_isready -q -h postgresql-cuentas && break
+                    [ "$i" = 60 ] && { echo "PostgreSQL no respondió en 5 min"; exit 1; }
+                    sleep 5
+                  done
                   # Restos de intentos fallidos (p. ej. un corte de luz a mitad de backup).
                   # Seguro: concurrencyPolicy Forbid garantiza que no hay otro backup en curso.
                   rm -f /backups/*.tmp
