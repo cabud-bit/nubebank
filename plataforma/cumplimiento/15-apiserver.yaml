@@ -1,0 +1,28 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS: configuración del API server, DECLARADA
+# =====================================================================
+# Estos dos ajustes los aplicó al principio el Compliance Operator como
+# "remediaciones" (fase 10). Aquí quedan escritos en Git para no depender de
+# los objetos ComplianceRemediation (cambian de nombre si cambia el perfil) y
+# para reproducirlos igual en el sitio de DR:
+#
+#   - encryption aesgcm      -> api-server-encryption-provider-cipher (req. 3)
+#                               Secrets y ConfigMaps cifrados en etcd.
+#   - audit WriteRequestBodies -> audit-profile-set (req. 10)
+#                               se registra también el contenido de cada cambio.
+#
+# El tercer ajuste de entonces (sesión caduca tras 15 min de inactividad) vive
+# con el resto de la configuración de OAuth: plataforma/iam/60-oauth-keycloak.yaml.
+#
+# Cambiarlos reinicia los API servers (~8 min con la API intermitente).
+# Recurso de clúster: FUERA de Argo CD. Aplicar a mano como admin:
+#   oc apply -f plataforma/cumplimiento/15-apiserver.yaml
+apiVersion: config.openshift.io/v1
+kind: APIServer
+metadata:
+  name: cluster
+spec:
+  encryption:
+    type: aesgcm
+  audit:
+    profile: WriteRequestBodies

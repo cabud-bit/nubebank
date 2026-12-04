@@ -1,0 +1,116 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS: operadores de seguridad que exige el perfil
+# =====================================================================
+# Cada operador cierra un control del escaneo, pero sobre todo aporta una
+# capacidad que un banco necesita de verdad:
+#
+# | Operador                    | Control PCI-DSS 4.0                          | Para qué sirve                              |
+# |-----------------------------|----------------------------------------------|---------------------------------------------|
+# | File Integrity (AIDE)       | file-integrity-exists, -notification-enabled | Detecta cambios en ficheros del nodo (11.5.2)|
+# | Security Profiles (SPO)     | security-profiles-operator-exists            | Perfiles seccomp/SELinux propios por app    |
+# | Container Security (Quay)   | container-security-operator-exists           | Vulnerabilidades de las imágenes que corren |
+# | cert-manager                | (apoya ingress-controller-certificate)       | Certificados emitidos y renovados solos     |
+#
+# Operadores de clúster: FUERA de Argo CD, como el Compliance Operator.
+# Aplicar a mano como admin:
+#   oc apply -f plataforma/cumplimiento/30-operadores-seguridad.yaml
+# (los recursos FileIntegrity van en 31-file-integrity.yaml, cuando el CSV esté Succeeded)
+
+# ---------- File Integrity Operator ----------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-file-integrity
+  labels:
+    openshift.io/cluster-monitoring: "true"   # sus alertas (PrometheusRule "file-integrity") las lee Prometheus
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: file-integrity-operator
+  namespace: openshift-file-integrity
+spec:
+  targetNamespaces: [openshift-file-integrity]
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: file-integrity-operator
+  namespace: openshift-file-integrity
+spec:
+  name: file-integrity-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable
+  installPlanApproval: Automatic
+---
+# ---------- Security Profiles Operator ----------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-security-profiles
+  labels:
+    openshift.io/cluster-monitoring: "true"
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: security-profiles-operator
+  namespace: openshift-security-profiles
+spec: {}                                       # todos los namespaces: los perfiles se usan en los del banco
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: security-profiles-operator
+  namespace: openshift-security-profiles
+spec:
+  name: security-profiles-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: release-alpha-rhel-8                # el único canal que publica Red Hat
+  installPlanApproval: Automatic
+---
+# ---------- Container Security Operator (Quay) ----------
+# Va en openshift-operators (OperatorGroup global ya existente): mira todos los namespaces.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: container-security-operator
+  namespace: openshift-operators
+spec:
+  name: container-security-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable-5.0
+  installPlanApproval: Automatic
+---
+# ---------- cert-manager (Red Hat) ----------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager-operator
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-cert-manager-operator
+  namespace: cert-manager-operator
+spec:
+  targetNamespaces: [cert-manager-operator]
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-cert-manager-operator
+  namespace: cert-manager-operator
+spec:
+  name: openshift-cert-manager-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable-v1
+  installPlanApproval: Automatic

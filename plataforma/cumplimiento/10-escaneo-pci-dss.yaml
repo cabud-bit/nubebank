@@ -37,9 +37,11 @@ metadata:
   name: nubebank-pci-dss
   namespace: openshift-compliance
 profiles:
+  # Plataforma: el perfil oficial ADAPTADO con las excepciones justificadas
+  # del banco (40-perfil-nubebank.yaml; aplicarlo antes que este binding).
   - apiGroup: compliance.openshift.io/v1alpha1
-    kind: Profile
-    name: ocp4-pci-dss-4-0          # plataforma
+    kind: TailoredProfile
+    name: nubebank-pci-dss-4-0
   - apiGroup: compliance.openshift.io/v1alpha1
     kind: Profile
     name: ocp4-pci-dss-node-4-0     # nodos

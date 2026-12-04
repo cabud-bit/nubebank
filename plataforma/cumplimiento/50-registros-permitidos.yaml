@@ -1,0 +1,50 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS: registros de imágenes permitidos
+# =====================================================================
+# Controles: ocp-allowed-registries y ocp-allowed-registries-for-import.
+# Requisito 6.3 / 6.4: solo se ejecuta software de fuentes conocidas.
+#
+# Sin esta lista, cualquier pod puede bajar una imagen de cualquier sitio de
+# Internet ("docker.io/quien-sea/minero"). Con ella, CRI-O (en el nodo) se
+# niega a descargar de un registro que no esté aquí.
+#
+# Inventario hecho el 2026-12-04 sobre TODO el clúster (pods, Deployments,
+# StatefulSets, DaemonSets, CronJobs, CSVs, ImageStreams, catálogos):
+#   - Red Hat y la plataforma: registro completo.
+#   - Terceros: SOLO el repositorio concreto que usa el banco (un registro
+#     completo como docker.io abriría la puerta a millones de imágenes).
+# Antes de añadir una imagen nueva de un tercero, hay que añadirla aquí: es
+# una decisión revisada, no un accidente.
+#
+# Efecto en el nodo: MCO reescribe /etc/containers/policy.json y RECARGA CRI-O,
+# SIN reiniciar ni drenar (verificado con el bootID, igual que la política de
+# imágenes firmadas de la fase 10).
+#
+# Recurso de clúster: FUERA de Argo CD. Aplicar a mano como admin:
+#   oc apply -f plataforma/cumplimiento/50-registros-permitidos.yaml
+apiVersion: config.openshift.io/v1
+kind: Image
+metadata:
+  name: cluster
+spec:
+  additionalTrustedCA:
+    name: registry-certs                         # ya existía (CRC): se conserva
+  registrySources:
+    allowedRegistries:
+      # --- Plataforma y Red Hat ---
+      - image-registry.openshift-image-registry.svc:5000   # registro interno: imágenes del banco (firmadas)
+      - quay.io                                  # payload de OpenShift / CRC, operadores
+      - registry.redhat.io
+      - registry.access.redhat.com
+      - registry.connect.redhat.com              # partners certificados (HashiCorp Vault)
+      # --- Terceros: solo el repositorio que se usa ---
+      - gcr.io/kasten-images                     # Kasten K10 (backup)
+      - docker.io/library/mongo                  # MongoDB de clientes
+      - docker.io/nginxinc/nginx-unprivileged    # portal web
+      - docker.io/versity/versitygw              # almacén S3 de backups
+  # Desde qué registros se pueden IMPORTAR imágenes a un ImageStream (oc import-image).
+  allowedRegistriesForImport:
+    - domainName: quay.io
+    - domainName: registry.redhat.io
+    - domainName: registry.access.redhat.com
+    - domainName: registry.connect.redhat.com

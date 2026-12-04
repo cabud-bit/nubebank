@@ -1,0 +1,28 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS 11.5.2: detección de cambios en ficheros del nodo
+# =====================================================================
+# AIDE (lo ejecuta el File Integrity Operator como DaemonSet) guarda una
+# "foto" (hash) de los ficheros críticos del sistema operativo del nodo y
+# cada 15 min la compara. Si alguien cambia un binario, una configuración o
+# un fichero de /etc, el FileIntegrityNodeStatus pasa a "Failed" y salta la
+# alerta NodeHasIntegrityFailure (PrometheusRule "file-integrity", que el
+# operador crea solo: control file-integrity-notification-enabled).
+#
+# Tras un cambio LEGÍTIMO (p. ej. un MachineConfig), se vuelve a tomar la foto:
+#   oc annotate fileintegrities/nubebank-nodos -n openshift-file-integrity file-integrity.openshift.io/re-init=
+#
+# Aplicar a mano como admin (cuando el CSV esté Succeeded):
+#   oc apply -f plataforma/cumplimiento/31-file-integrity.yaml
+apiVersion: fileintegrity.openshift.io/v1alpha1
+kind: FileIntegrity
+metadata:
+  name: nubebank-nodos
+  namespace: openshift-file-integrity
+spec:
+  nodeSelector:
+    node-role.kubernetes.io/master: ""          # en CRC el único nodo es master y worker
+  tolerations:
+    - operator: Exists                          # el nodo tiene los taints de master
+  config:
+    gracePeriod: 900                            # comparar cada 15 min
+    maxBackups: 5

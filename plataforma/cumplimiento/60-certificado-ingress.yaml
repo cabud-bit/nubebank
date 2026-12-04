@@ -1,0 +1,97 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS 4.2.1: certificado del ingress emitido por el BANCO
+# =====================================================================
+# Control: ingress-controller-certificate. Por defecto OpenShift sirve todas
+# las rutas (*.apps.<dominio>) con un certificado de una CA interna que se
+# genera sola al instalar; nadie la gestiona ni la audita.
+#
+# Aquí la cadena es del banco y la gestiona cert-manager (renovación automática):
+#
+#   ClusterIssuer nubebank-autofirmado ──firma──► Certificate "NubeBank CA raíz" (isCA, 10 años)
+#                                                        │ Secret nubebank-ca (cert-manager)
+#   ClusterIssuer nubebank-ca ◄──usa─────────────────────┘
+#        │
+#        └──firma──► Certificate *.apps-crc.testing (90 días, se renueva a los 60)
+#                       │ Secret nubebank-ingress-tls (openshift-ingress)
+#                       ▼
+#               IngressController default: spec.defaultCertificate
+#
+# En producción la CA raíz NO se genera en el clúster: el ClusterIssuer apunta a
+# la PKI corporativa (Vault PKI, ACME interno o la CA del banco) y la raíz vive
+# offline. Lo que cambia es SOLO el ClusterIssuer; el resto es igual.
+#
+# PORTABILIDAD: el dominio (*.apps-crc.testing) es de ESTE clúster. Otro clúster
+# (sitio DR) usa su propio dominio: se sustituye en "dnsNames" (overlay).
+#
+# Para que el navegador no avise "No es seguro": importar la CA raíz en Windows
+# (ver plataforma/cumplimiento/README.md). Para que OpenShift (consola, OAuth)
+# confíe en ella: ConfigMap user-ca-bundle + proxy/cluster trustedCA (abajo).
+#
+# Aplicar a mano como admin (cuando el CSV de cert-manager esté Succeeded):
+#   oc apply -f plataforma/cumplimiento/60-certificado-ingress.yaml
+#   # cuando los Certificates estén Ready, en este orden:
+#   # 1) que el clúster CONFÍE en la CA (consola -> OAuth, comprobaciones de rutas):
+#   oc get secret nubebank-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/ca.crt
+#   oc create configmap user-ca-bundle -n openshift-config --from-file=ca-bundle.crt=/tmp/ca.crt \
+#     --dry-run=client -o yaml | oc apply -f -
+#   oc patch proxy cluster --type merge -p '{"spec":{"trustedCA":{"name":"user-ca-bundle"}}}'
+#   # 2) servir las rutas con el certificado del banco:
+#   oc patch ingresscontroller default -n openshift-ingress-operator --type merge \
+#     -p '{"spec":{"defaultCertificate":{"name":"nubebank-ingress-tls"}}}'
+#
+# El paso 1 lo distribuye el MCO al nodo (/etc/pki/ca-trust): SIN reinicio
+# (verificado con el bootID el 2026-12-04).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nubebank-autofirmado
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nubebank-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: NubeBank CA raiz (laboratorio)
+  subject:
+    organizations: [NubeBank (ficticio)]
+  secretName: nubebank-ca
+  duration: 87600h                       # 10 años
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+  issuerRef:
+    kind: ClusterIssuer
+    name: nubebank-autofirmado
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nubebank-ca
+spec:
+  ca:
+    secretName: nubebank-ca             # en el namespace de cert-manager ("cluster resource namespace")
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nubebank-ingress
+  namespace: openshift-ingress
+spec:
+  secretName: nubebank-ingress-tls
+  commonName: "*.apps-crc.testing"
+  dnsNames:
+    - "*.apps-crc.testing"
+    - apps-crc.testing
+  duration: 2160h                        # 90 días
+  renewBefore: 720h                      # renovar 30 días antes
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always               # clave nueva en cada renovación
+  issuerRef:
+    kind: ClusterIssuer
+    name: nubebank-ca
