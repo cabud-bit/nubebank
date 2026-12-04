@@ -1,0 +1,68 @@
+{
+  "realm": "operaciones",
+  "displayName": "NubeBank - Operaciones de plataforma",
+  "displayNameHtml": "NubeBank · Operaciones",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 6,
+  "permanentLockout": false,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 1800,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(14) and upperCase(1) and lowerCase(1) and digits(1) and notUsername and passwordHistory(4) and forceExpiredPasswordChange(90)",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 900,
+  "ssoSessionMaxLifespan": 36000,
+  "groups": [
+    { "name": "plataforma-admins", "attributes": { "descripcion": ["Administración completa de OpenShift (cluster-admin)"] } },
+    { "name": "plataforma-lectura", "attributes": { "descripcion": ["Consulta de todo el clúster, sin cambios (cluster-reader)"] } }
+  ],
+  "clients": [
+    {
+      "clientId": "openshift",
+      "name": "OpenShift (login de la consola y de oc)",
+      "publicClient": false,
+      "secret": "${OPENSHIFT_OIDC_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["${URL_OAUTH}/oauth2callback/keycloak"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [
+        {
+          "name": "grupos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups", "full.path": "false",
+            "id.token.claim": "true", "access.token.claim": "false", "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "admin.plataforma",
+      "enabled": true,
+      "email": "plataforma@nubebank.ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Administración",
+      "lastName": "Plataforma",
+      "credentials": [{ "type": "password", "value": "${PASS_ADMIN_PLATAFORMA}", "temporary": true }],
+      "requiredActions": ["CONFIGURE_TOTP", "UPDATE_PASSWORD"],
+      "groups": ["/plataforma-admins"]
+    }
+  ]
+}

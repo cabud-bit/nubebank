@@ -1,0 +1,83 @@
+# =====================================================================
+#  Login de OpenShift con la identidad CORPORATIVA (Keycloak, realm operaciones)
+# =====================================================================
+# Control PCI-DSS: ocp-idp-no-htpasswd (req. 8: identificar y autenticar a cada persona).
+#
+# Antes: htpasswd = usuarios locales en un fichero dentro del clúster. Sin MFA,
+# sin bloqueo por intentos, sin caducidad, sin baja centralizada: si alguien deja
+# el banco hay que acordarse de borrarlo en CADA clúster.
+#
+# Ahora: OpenShift delega el login en Keycloak (OIDC), realm "operaciones":
+#   - MFA obligatorio (TOTP), contraseña de 14+ caracteres, historial de 4,
+#     caducidad a 90 días, bloqueo por intentos fallidos (req. 8.3 / 8.4)
+#   - sesión de 15 min de inactividad (8.2.8)
+#   - los PERMISOS van por GRUPO del realm (claim "groups"): dar de alta o de baja
+#     a una persona es meterla o sacarla del grupo en Keycloak, una sola vez.
+#
+#     Grupo en Keycloak     -> En OpenShift              -> En Argo CD
+#     plataforma-admins     -> cluster-admin             -> role:admin
+#     plataforma-lectura    -> cluster-reader            -> (nada)
+#
+# kubeadmin NO pasa por aquí: es la cuenta de EMERGENCIA (rotura de cristal). En
+# producción se elimina tras comprobar que el login corporativo funciona:
+#   oc delete secret kubeadmin -n kube-system
+#
+# PLANTILLA: ${URL_KEYCLOAK} es de ESTE clúster (lo rellena instalar.sh, fase "oauth").
+# Antes de aplicarla, la fase "oauth" crea en openshift-config:
+#   Secret    keycloak-cliente-openshift (clientSecret, desde Vault)
+#   ConfigMap keycloak-ca                (ca.crt: la CA que firma la ruta de Keycloak)
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+spec:
+  identityProviders:
+    - name: keycloak
+      type: OpenID
+      mappingMethod: claim
+      openID:
+        issuer: ${URL_KEYCLOAK}/realms/operaciones
+        clientID: openshift
+        clientSecret:
+          name: keycloak-cliente-openshift
+        ca:
+          name: keycloak-ca
+        extraScopes: [email, profile]
+        claims:
+          preferredUsername: [preferred_username]
+          name: [name]
+          email: [email]
+          groups: [groups]
+  tokenConfig:
+    accessTokenInactivityTimeout: 15m0s      # PCI 8.2.8 (antes remediación del Compliance Operator)
+    accessTokenMaxAgeSeconds: 28800          # 8 h como máximo (antes: 1 año)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nubebank-plataforma-admins
+  labels:
+    app.kubernetes.io/part-of: nubebank
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: plataforma-admins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nubebank-plataforma-lectura
+  labels:
+    app.kubernetes.io/part-of: nubebank
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: plataforma-lectura
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-reader

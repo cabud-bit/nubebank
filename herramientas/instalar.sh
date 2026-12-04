@@ -127,8 +127,11 @@ fase_entorno() {
     --from-literal=OIDC_ISSUER="$url/auth/realms/nubebank" \
     --from-literal=REPO_GIT="$git" \
     --from-literal=REPO_GITHUB="$gh"     --from-literal=PERFIL="$perfil"     --from-literal=SIN="$sin"     --from-literal=OLLAMA_URL="$ollama"     --from-literal=OLLAMA_MODELO="$modelo" | oc apply -f - >/dev/null
+  # URL_OAUTH: servidor OAuth de OpenShift de ESTE clúster (redirect del
+  # cliente "openshift" del realm operaciones).
   oc create configmap nubebank-entorno -n nubebank-iam --dry-run=client -o yaml \
     --from-literal=URL_PUBLICA="$url" \
+    --from-literal=URL_OAUTH="https://oauth-openshift.${dominio}" \
     --from-literal=KC_HOSTNAME="$url/auth" | oc apply -f - >/dev/null
   ok "dominio $dominio -> $url"
   ok "repositorio $git"
@@ -231,6 +234,17 @@ cargar_secretos() { # token
     printf '{\n  "valentina": "%s",\n  "matias": "%s",\n  "eva.ejecutiva": "%s",\n  "nota": "Usuarios de prueba del realm nubebank (ficticios)"\n}\n' "$pv" "$pm" "$pe" > "$SECRETOS/usuarios-prueba.json"
   else
     ok "secreto dev/keycloak/usuarios-prueba (ya existía)"
+  fi
+  # Realm "operaciones" (login de OpenShift). Bajo dev/keycloak/: solo lo lee
+  # nubebank-iam (nunca los servicios del banco, que leen dev/oidc/*).
+  secreto "$t" dev/keycloak/openshift-cliente "{\"client-secret\":\"$(aleatoria 40)\"}"
+  if ! vexec "$t" "vault kv get -mount=nubebank dev/keycloak/operaciones >/dev/null 2>&1" </dev/null 2>/dev/null; then
+    local pa; pa="$(aleatoria 20)A1"      # cumple la política: mayúscula, minúscula, dígito, 14+
+    secreto "$t" dev/keycloak/operaciones "{\"PASS_ADMIN_PLATAFORMA\":\"$pa\"}"
+    umask 077
+    printf '{\n  "usuario": "admin.plataforma",\n  "password_inicial": "%s",\n  "nota": "Login de OpenShift (proveedor keycloak). Contraseña TEMPORAL: al primer acceso pide cambiarla y configurar TOTP (MFA)."\n}\n' "$pa" > "$SECRETOS/plataforma-admin.json"
+  else
+    ok "secreto dev/keycloak/operaciones (ya existía)"
   fi
 }
 
@@ -433,9 +447,12 @@ fase_proyecto() {
     oc label ns "$ns" banco=nubebank entorno=dev argocd.argoproj.io/managed-by=openshift-gitops --overwrite >/dev/null
     ok "$ns"
   done
-  # Keycloak importa el realm al arrancar (solo si no existe todavía).
+  # Keycloak importa los realms al arrancar (solo los que no existen todavía):
+  #   nubebank    -> clientes y empleados del banco
+  #   operaciones -> personal de plataforma (login de OpenShift, con MFA)
   oc create configmap keycloak-realm -n nubebank-iam --dry-run=client -o yaml \
-    --from-file=realm-nubebank.json=plataforma/iam/realm-nubebank.json | oc apply -f - >/dev/null
+    --from-file=realm-nubebank.json=plataforma/iam/realm-nubebank.json \
+    --from-file=realm-operaciones.json=plataforma/iam/realm-operaciones.json | oc apply -f - >/dev/null
   ok "ConfigMap keycloak-realm"
 }
 
@@ -579,7 +596,42 @@ fase_cumplimiento() {
   fi
 }
 
-FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento)
+# ---------------------------------------------------------------------
+# Fase "oauth": login de OpenShift con Keycloak (realm operaciones) + MFA
+# ---------------------------------------------------------------------
+# Requiere: Vault abierto (secretos dev/keycloak/*) y Keycloak con el realm
+# "operaciones" importado. Quita htpasswd: kubeadmin queda como emergencia.
+fase_oauth() {
+  log "Login de OpenShift con Keycloak"
+  local url t d
+  url="$(entorno URL_PUBLICA)/auth"; [ "$url" != /auth ] || falla "falta la fase entorno"
+  esperar "realm operaciones publicado" 600 curl -sfk "$url/realms/operaciones/.well-known/openid-configuration"
+  # Secreto del cliente OIDC: de Vault a openshift-config. (No hay SecretStore en
+  # openshift-config: el operador de Vault no puede crear políticas nuevas sin el
+  # token raíz. Rotarlo = volver a ejecutar esta fase.)
+  t=$(token_operador)
+  vexec "$t" "vault kv get -mount=nubebank -field=client-secret dev/keycloak/openshift-cliente" </dev/null \
+    | oc create secret generic keycloak-cliente-openshift -n openshift-config --from-file=clientSecret=/dev/stdin \
+        --dry-run=client -o yaml | oc apply -f - >/dev/null
+  ok "Secret keycloak-cliente-openshift (desde Vault)"
+  # CA que firma la ruta de Keycloak: la del banco (cert-manager) o, si no existe,
+  # la del router por defecto.
+  d=$(mktemp -d)
+  oc get secret nubebank-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d > "$d/ca.crt" || true
+  [ -s "$d/ca.crt" ] || oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' > "$d/ca.crt"
+  oc create configmap keycloak-ca -n openshift-config --from-file=ca.crt="$d/ca.crt" --dry-run=client -o yaml | oc apply -f - >/dev/null
+  rm -rf "$d"; ok "ConfigMap keycloak-ca"
+  aplicar_plantilla plataforma/iam/60-oauth-keycloak.yaml URL_KEYCLOAK="$url"
+  # Argo CD: admin también para el grupo corporativo (además de cluster-admins).
+  oc patch argocd openshift-gitops -n openshift-gitops --type merge -p \
+    '{"spec":{"rbac":{"policy":"g, system:cluster-admins, role:admin\ng, cluster-admins, role:admin\ng, plataforma-admins, role:admin\n"}}}' >/dev/null
+  ok "Argo CD: plataforma-admins -> role:admin"
+  esperar "servidor OAuth con la configuración nueva" 900 \
+    sh -c '[ "$(oc get co authentication -o jsonpath="{.status.conditions[?(@.type==\"Progressing\")].status}")" = False ]'
+  ok "Entrar: consola -> botón \"keycloak\" (usuario y contraseña inicial en \$SECRETOS/plataforma-admin.json)"
+}
+
+FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento oauth)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"
