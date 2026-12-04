@@ -96,6 +96,13 @@ o (c) un ajuste de umbral que **nombra** cada excepción. Todo lo demás se arre
 9. **El estado agregado puede quedarse viejo.** Al cambiar al perfil adaptado, la
    `ComplianceSuite` siguió listando el escaneo antiguo como NON-COMPLIANT (y con él la
    alerta). Borrar la suite es seguro: el `ScanSettingBinding` la recrea con los escaneos actuales.
+10. **Probar el flujo completo, no solo el primer salto.** El cliente `openshift` del realm
+    `operaciones` se creó con PKCE obligatorio "por si acaso". La comprobación se quedó en
+    "la consola redirige a Keycloak"; el primer login real falló con *Missing parameter:
+    code_challenge_method*: el servidor OAuth de OpenShift es un cliente **confidencial**
+    (secreto) y no envía PKCE. PKCE es para clientes **públicos** (la web del banco sí lo usa,
+    `realm-nubebank.json`). Corregido en Git y en el Keycloak vivo (`kcadm.sh` dentro del pod:
+    `--import-realm` no reimporta un realm que ya existe).
 
 ## Confiar en la CA del banco desde Windows (quitar el "No es seguro")
 

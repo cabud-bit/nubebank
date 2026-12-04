@@ -31,6 +31,7 @@
     {
       "clientId": "openshift",
       "name": "OpenShift (login de la consola y de oc)",
+      "description": "Cliente confidencial (secreto en Vault). SIN PKCE obligatorio: el servidor OAuth de OpenShift no envía code_challenge y Keycloak rechazaría el login (Missing parameter: code_challenge_method).",
       "publicClient": false,
       "secret": "${OPENSHIFT_OIDC_SECRET}",
       "standardFlowEnabled": true,
@@ -38,7 +39,6 @@
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": ["${URL_OAUTH}/oauth2callback/keycloak"],
-      "attributes": { "pkce.code.challenge.method": "S256" },
       "protocolMappers": [
         {
           "name": "grupos",
