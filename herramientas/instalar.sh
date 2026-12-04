@@ -290,9 +290,42 @@ fase_vault_inicializar() {
   fi
 }
 
-# Fase "abrir" (no va en la instalación): solo abrir Vault tras un reinicio.
+# Fase "abrir" (no va en la instalación): lo que hay que hacer tras un reinicio.
 #   bash herramientas/instalar.sh abrir
-fase_abrir() { log "Abrir Vault"; vault_abrir; }
+fase_abrir() {
+  log "Abrir Vault"; vault_abrir
+  log "Service Mesh tras el reinicio"; mesh_reenrolar
+}
+
+# Pods del banco FUERA del mesh tras reiniciar el nodo (pasó el 2026-12-04):
+# istio-cni arranca antes de que los pods tengan IP ("does not appear to have
+# any assigned IPs yet, deferring ipset sync") y no vuelve a enrolarlos. Quedan
+# SIN mTLS ni AuthorizationPolicy, y los pods que sí están dentro (nuevos:
+# backups, despliegues) no pueden hablar con ellos (HBONE 15008: connection
+# refused). Arreglo sin reiniciar las apps: reiniciar el agente istio-cni,
+# que al arrancar reconcilia los pods existentes.
+MESH_NS="${MESH_NS:-nubebank-dev}"
+pods_fuera_del_mesh() {
+  local p
+  for p in $(oc get pods -n "$MESH_NS" --field-selector=status.phase=Running -o name); do
+    # Señal de enrolado: ztunnel escucha el 15008 (hex 3AA0) dentro del pod.
+    oc exec -n "$MESH_NS" "${p#pod/}" -- sh -c \
+      "grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null" </dev/null \
+      || echo "${p#pod/}"
+  done
+}
+mesh_reenrolar() {
+  local fuera
+  fuera=$(pods_fuera_del_mesh)
+  [ -z "$fuera" ] && { ok "Todos los pods de $MESH_NS dentro del mesh"; return; }
+  ok "Fuera del mesh: $(echo "$fuera" | wc -l) pods -> reinicio el agente istio-cni"
+  oc delete pod -n istio-cni -l k8s-app=istio-cni-node --wait=true >/dev/null
+  oc rollout status ds/istio-cni-node -n istio-cni --timeout=180s >/dev/null
+  sleep 20
+  fuera=$(pods_fuera_del_mesh)
+  [ -z "$fuera" ] || falla "Siguen fuera del mesh: $(echo $fuera)"
+  ok "Todos los pods de $MESH_NS dentro del mesh"
+}
 
 # ---------------------------------------------------------------------
 # Fase "firmas": solo se ejecutan imágenes firmadas por el Chains de ESTE clúster
