@@ -17,13 +17,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ci-disparador
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: ci-disparador
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 rules:
   - apiGroups: [tekton.dev]
     resources: [pipelineruns]
@@ -40,9 +40,9 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: ci-disparador
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 subjects:
-  - { kind: ServiceAccount, name: ci-disparador, namespace: nubebank-dev }
+  - { kind: ServiceAccount, name: ci-disparador, namespace: nubebank-ci }
 roleRef:
   { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-disparador }
 ---
@@ -50,7 +50,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: ci-disparador-script
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 data:
   disparador.js: |
     // Sondea GitHub y crea PipelineRuns para los servicios modificados.
@@ -171,7 +171,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: ci-disparador
-  namespace: nubebank-dev
+  namespace: nubebank-ci
   labels:
     app.kubernetes.io/name: ci-disparador
     app.kubernetes.io/part-of: nubebank
@@ -203,7 +203,7 @@ spec:
               image: image-registry.openshift-image-registry.svc:5000/openshift/nodejs:22-ubi9-minimal
               command: ["node", "/script/disparador.js"]
               envFrom:
-                - configMapRef: { name: nubebank-entorno }   # REPO_GITHUB, REPO_GIT (los pone herramientas/instalar.sh)
+                - configMapRef: { name: nubebank-entorno }   # REPO_GITHUB, REPO_GIT (copia en nubebank-ci: herramientas/instalar.sh)
               env:
                 - { name: RAMA, value: main }
                 - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }

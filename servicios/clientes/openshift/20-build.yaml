@@ -6,14 +6,15 @@
 # BuildConfig: la receta. Usa Source-to-Image (S2I) con Node.js 22:
 #   toma el código, corre "npm install" y genera la imagen.
 #
-# Por ahora el código se sube desde tu PC (source "Binary"):
-#   oc start-build clientes --from-dir=. --follow
-# En la fase 7 lo cambiaremos para que se construya solo desde GitHub.
+# Fuente "Binary": el pipeline (fase 7) sube el código del commit exacto.
+# Se construye en nubebank-ci y se PROMUEVE a nubebank-dev ya firmada (2026-12-04).
+# Nunca "oc start-build" a mano: la imagen saldría sin firma y el nodo la rechaza.
 
 apiVersion: image.openshift.io/v1
 kind: ImageStream
 metadata:
   name: clientes
+  namespace: nubebank-ci      # se construye en el proyecto de CI
   labels:
     app.kubernetes.io/name: clientes
     app.kubernetes.io/part-of: nubebank
@@ -22,6 +23,7 @@ apiVersion: build.openshift.io/v1
 kind: BuildConfig
 metadata:
   name: clientes
+  namespace: nubebank-ci      # se construye en el proyecto de CI
   labels:
     app.kubernetes.io/name: clientes
     app.kubernetes.io/part-of: nubebank
@@ -47,3 +49,14 @@ spec:
   resources:
     requests: { cpu: 200m, memory: 512Mi }
     limits: { cpu: "1", memory: 1Gi }
+---
+# Catálogo de la imagen en el proyecto donde se EJECUTA. Aquí no se construye
+# nada: el pipeline promueve (oc tag) la imagen y su firma desde nubebank-ci, y
+# el image trigger del Deployment reacciona al moverse clientes:latest.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: clientes
+  labels:
+    app.kubernetes.io/name: clientes
+    app.kubernetes.io/part-of: nubebank

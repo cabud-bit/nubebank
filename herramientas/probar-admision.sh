@@ -39,7 +39,7 @@ caso PERMITIDO "statefulset-controller crea pod sa/postgresql-cuentas" crear t2 
 caso PERMITIDO "job-controller crea pod sa/backup-bd"             crear t3 backup-bd serviceAccountName --as=$SA:kube-system:job-controller
 caso PERMITIDO "Kasten (kanister-svc) crea pod sa/backup-bd"                      crear t4 backup-bd serviceAccountName --as=$SA:kasten-io:kanister-svc
 caso PERMITIDO "editor crea pod sa/default"                       crear t5 default serviceAccountName --as=$PIPE
-caso PERMITIDO "ci-nubebank anota deploy/cuentas (CI desplegar)"   oc annotate --dry-run=server -n $N deploy/cuentas prueba=1 --overwrite --as=$SA:$N:ci-nubebank
+caso PERMITIDO "ci-nubebank anota deploy/cuentas (CI promover)"   oc annotate --dry-run=server -n $N deploy/cuentas prueba=1 --overwrite --as=$SA:nubebank-ci:ci-nubebank
 caso PERMITIDO "cronjob-controller crea Job backup-cuentas"        oc create job --dry-run=server -n $N --from=cronjob/backup-cuentas tprueba --as=$SA:kube-system:cronjob-controller
 caso PERMITIDO "image-trigger-controller cambia imagen de cuentas" imagen --as=$SA:openshift-infra:image-trigger-controller
 caso PERMITIDO "Argo cambia spec de deploy/cuentas"                oc set env --dry-run=server -n $N deploy/cuentas PRUEBA=1 --as=$SA:openshift-gitops:openshift-gitops-argocd-application-controller

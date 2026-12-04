@@ -252,8 +252,12 @@ oc set env deploy/gateway LIMITE_API=10r/s
 ```
 git push ──┬──► Argo CD (sondea GitHub cada ~3 min) ──► aplica los YAML, revierte cambios a mano
            └──► CronJob ci-disparador (cada 2 min) ──► PipelineRun por servicio con código cambiado
-                    clonar-y-verificar (npm ci, sintaxis, npm audit) ──► construir (S2I, etiqueta <sha>) ──► desplegar
+                    clonar-y-verificar (npm ci, sintaxis, npm audit) ──► construir (S2I, etiqueta <sha>) ──► promover
 ```
+
+Desde 2026-12-04 el pipeline vive en el proyecto **`nubebank-ci`**: se construye y firma allí, y el
+paso *promover* copia imagen + firma a `nubebank-dev`, que solo ejecuta
+(ver [plataforma/cicd/FIRMA-DE-IMAGENES.md](plataforma/cicd/FIRMA-DE-IMAGENES.md)).
 
 Instalación (una vez, equipo de plataforma):
 
@@ -261,6 +265,7 @@ Instalación (una vez, equipo de plataforma):
 oc apply -f plataforma/cicd/00-operators.yaml            # OpenShift Pipelines + OpenShift GitOps
 oc label namespace nubebank-dev nubebank-iam nubebank-eventos argocd.argoproj.io/managed-by=openshift-gitops
 oc apply -f plataforma/01-proyecto-dev.yaml              # cuota/límites: fuera de Argo CD a propósito
+oc apply -f plataforma/cicd/01-proyecto-ci.yaml          # proyecto de CI (construir), separado del banco (ejecutar)
 oc apply -f plataforma/gitops/aplicaciones.yaml          # desde aquí, Argo CD aplica todo lo demás desde GitHub
 ```
 
@@ -273,7 +278,7 @@ Desde entonces **los cambios se hacen con commits**, no con `oc apply`:
 | Algo "a mano" con `oc` | ✘ | Argo CD lo revierte en segundos |
 
 Pipeline a mano: `oc create -f plataforma/cicd/ejecucion-manual.yaml`.
-Consola: *Pipelines → PipelineRuns* (proyecto nubebank-dev) y Argo CD desde el menú de aplicaciones (ícono de cuadrícula) → *Cluster Argo CD*.
+Consola: *Pipelines → PipelineRuns* (proyecto nubebank-ci) y Argo CD desde el menú de aplicaciones (ícono de cuadrícula) → *Cluster Argo CD*.
 
 
 ## Paso 9: Resiliencia y caos (resultados medidos)

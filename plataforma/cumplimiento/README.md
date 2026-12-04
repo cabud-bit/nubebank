@@ -113,9 +113,8 @@ Es una CA de laboratorio: confiar en ella solo en este equipo.
 - **Cifrado de disco** del nodo: al instalar el lab de 2 sitios.
 - **Almacén S3 en otro sitio** con un usuario por bucket (hoy Loki y Kasten usan el raíz).
 - **Scanner V4 de RHACS** cuando haya memoria (hoy desactivado).
-- **Construir fuera de `nubebank-dev`**: los pods de build (buildah, privilegiados) viven en
-  el proyecto del banco, que audita a nivel `restricted` → alerta `PodSecurityViolation`.
-  Un proyecto `nubebank-ci` aparte separa construir de ejecutar.
+- ~~**Construir fuera de `nubebank-dev`**~~ **Hecho (2026-12-04):** proyecto `nubebank-ci`;
+  `nubebank-dev` solo recibe imágenes firmadas (ver `plataforma/cicd/FIRMA-DE-IMAGENES.md`).
 - **AIDE**: excluir `/etc/machine-config-daemon/previous-logs` (cambia en cada reinicio).
 - **SecretStore para `openshift-config`**: el secreto del cliente OIDC se copia desde Vault
   con `instalar.sh oauth` (el operador de Vault no puede crear políticas nuevas sin el raíz).

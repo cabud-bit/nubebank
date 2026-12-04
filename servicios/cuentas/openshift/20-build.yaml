@@ -1,9 +1,11 @@
 # Imagen del servicio Cuentas (mismo patrón que Clientes: S2I Node.js 22, fuente binaria).
-#   oc start-build cuentas --from-dir=. --follow
+# Se construye en nubebank-ci (pipeline) y se PROMUEVE a nubebank-dev ya firmada.
+# Nunca "oc start-build" a mano: la imagen saldría sin firma y el nodo la rechaza.
 apiVersion: image.openshift.io/v1
 kind: ImageStream
 metadata:
   name: cuentas
+  namespace: nubebank-ci      # se construye en el proyecto de CI
   labels:
     app.kubernetes.io/name: cuentas
     app.kubernetes.io/part-of: nubebank
@@ -12,6 +14,7 @@ apiVersion: build.openshift.io/v1
 kind: BuildConfig
 metadata:
   name: cuentas
+  namespace: nubebank-ci      # se construye en el proyecto de CI
   labels:
     app.kubernetes.io/name: cuentas
     app.kubernetes.io/part-of: nubebank
@@ -37,3 +40,14 @@ spec:
   resources:
     requests: { cpu: 200m, memory: 512Mi }
     limits: { cpu: "1", memory: 1Gi }
+---
+# Catálogo de la imagen en el proyecto donde se EJECUTA. Aquí no se construye
+# nada: el pipeline promueve (oc tag) la imagen y su firma desde nubebank-ci, y
+# el image trigger del Deployment reacciona al moverse cuentas:latest.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: cuentas
+  labels:
+    app.kubernetes.io/name: cuentas
+    app.kubernetes.io/part-of: nubebank

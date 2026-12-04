@@ -12,8 +12,13 @@
 #                    alta o crítica conocida, el pipeline se DETIENE (no se despliega).
 #   3. construir   : imagen con S2I (reutiliza el BuildConfig del servicio) y la
 #                    etiqueta con el commit: <servicio>:<sha> -> sabes qué código corre.
-#   4. desplegar   : al moverse <servicio>:latest, OpenShift actualiza el Deployment
-#                    (rolling update); se espera a que los pods nuevos pasen las sondas.
+#   4. promover    : (2026-12-04) espera la FIRMA de Tekton Chains y copia imagen +
+#                    firma de nubebank-ci a nubebank-dev. Al moverse <servicio>:latest,
+#                    OpenShift actualiza el Deployment (rolling update); se espera a que
+#                    los pods nuevos pasen las sondas.
+#
+# DÓNDE corre cada cosa (2026-12-04): todo el pipeline vive en nubebank-ci (ver
+# 01-proyecto-ci.yaml). nubebank-dev solo EJECUTA: recibe imágenes ya firmadas.
 #
 # En un banco se agregarían: pruebas unitarias e integración, análisis estático
 # (SonarQube), escaneo de la imagen (ACS/Clair), firma de la imagen (Tekton Chains)
@@ -27,21 +32,23 @@
 # Vault), crear pods, hacer exec... Si un paso del pipeline se compromete (una
 # dependencia npm maliciosa en "verificar", por ejemplo) hereda todo eso.
 # ci-nubebank solo puede lo que el pipeline hace de verdad:
-#   construir  -> start-build --from-dir, logs, wait, tag
-#   desplegar  -> rollout status + annotate de los 5 Deployments
+#   construir  -> start-build --from-dir, logs, wait, tag          (en nubebank-ci)
+#   promover   -> oc tag hacia nubebank-dev, rollout status, annotate (en nubebank-dev)
 # Sin secrets, sin pods, sin exec. (El clonado y npm no tocan la API.)
+# En nubebank-dev NO puede construir ni crear nada: solo mover etiquetas de
+# imagen y esperar/anotar los Deployments del banco.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ci-nubebank
-  namespace: nubebank-dev
+  namespace: nubebank-ci
   labels: { app.kubernetes.io/part-of: nubebank }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: ci-nubebank
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 rules:
   - apiGroups: [build.openshift.io]
     resources: [buildconfigs]
@@ -58,6 +65,33 @@ rules:
   - apiGroups: [image.openshift.io]
     resources: [imagestreams, imagestreamtags]      # oc tag <svc>:latest <svc>:<commit>
     verbs: [get, create, update, patch]
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreams/layers]                # origen de la promoción (oc tag a otro proyecto)
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-nubebank
+  namespace: nubebank-ci
+subjects:
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-ci }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank }
+---
+# Promoción: lo ÚNICO que CI puede hacer en el proyecto del banco.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-nubebank-promover
+  namespace: nubebank-dev
+rules:
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreams]
+    resourceNames: [clientes, cuentas, transferencias, auditoria, notificaciones, asistente]
+    verbs: [get]
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreamtags]                    # oc tag nubebank-ci/<svc>@<digest> -> <svc>:latest
+    verbs: [get, create, update, patch]
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, list, watch]                       # oc rollout status
@@ -69,30 +103,30 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: ci-nubebank
+  name: ci-nubebank-promover
   namespace: nubebank-dev
 subjects:
-  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-dev }
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank }
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-ci }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank-promover }
 ---
 # Tekton Chains sube la FIRMA y la atestación de la imagen al registry usando
 # las credenciales de la SA del TaskRun. Sin push, la firma falla y la
 # ClusterImagePolicy impide arrancar la imagen (SignatureValidationFailed,
-# visto 2026-12-03). Solo en este proyecto.
+# visto 2026-12-03). Solo en el proyecto donde se construye.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: ci-nubebank-image-pusher
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 subjects:
-  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-dev }
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-ci }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:image-pusher }
 ---
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
   name: nubebank-clonar-y-verificar
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 spec:
   params:
     - { name: repositorio, type: string }
@@ -148,7 +182,7 @@ apiVersion: tekton.dev/v1
 kind: Task
 metadata:
   name: nubebank-construir
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 spec:
   params:
     - { name: repositorio, type: string }
@@ -214,32 +248,56 @@ spec:
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
-  name: nubebank-desplegar
-  namespace: nubebank-dev
+  name: nubebank-promover
+  namespace: nubebank-ci
 spec:
   params:
     - { name: servicio, type: string }
     - { name: commit-corto, type: string }
+    - { name: digest, type: string, description: "sha256:... de la imagen construida" }
+    - { name: destino, type: string, default: nubebank-dev, description: "Proyecto donde se ejecuta" }
   steps:
-    - name: esperar-rollout
+    - name: promover-y-esperar
       image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
       script: |
         #!/bin/bash
         set -euo pipefail
-        # El Deployment tiene un "image trigger": al cambiar <servicio>:latest se
-        # actualiza solo. Aquí esperamos a que los pods nuevos estén LISTOS
-        # (pasaron su readinessProbe). Si no lo logran, el pipeline falla.
+        S="$(params.servicio)"; D="$(params.digest)"; DST="$(params.destino)"
+        SRC="$(context.taskRun.namespace)"
+        # Convención de cosign/Chains: la firma es la etiqueta sha256-<hex>.sig del
+        # MISMO repositorio; .att es la procedencia (SLSA).
+        SIG="sha256-${D#sha256:}.sig"; ATT="sha256-${D#sha256:}.att"
+        # 1) Chains firma DESPUÉS de que termine la Task "construir". Promover antes
+        #    = el nodo intenta arrancar una imagen aún sin firma (SignatureValidationFailed).
+        echo "== Esperando la firma de Tekton Chains de $S@$D =="
+        for i in $(seq 1 60); do
+          oc get istag "$S:$SIG" -n "$SRC" >/dev/null 2>&1 && break
+          [ "$i" = 60 ] && { echo "ERROR: sin firma tras 5 min: no se promueve" >&2; exit 1; }
+          sleep 5
+        done
+        echo "Firma presente."
+        # 2) CRI-O busca la firma en el repositorio DEL QUE descarga: se copia la firma
+        #    (y la procedencia) junto a la imagen. Primero la firma, luego la imagen.
+        #    --reference-policy=local: el Deployment descargará de <destino>/<svc>, el
+        #    repositorio que vigila la ClusterImagePolicy (no de nubebank-ci).
+        oc tag "$SRC/$S:$SIG" "$DST/$S:$SIG" --reference-policy=local
+        oc get istag "$S:$ATT" -n "$SRC" >/dev/null 2>&1 && oc tag "$SRC/$S:$ATT" "$DST/$S:$ATT" --reference-policy=local
+        oc tag "$SRC/$S@$D" "$DST/$S:$(params.commit-corto)" --reference-policy=local
+        # 3) Mover :latest dispara el image trigger del Deployment (rolling update).
+        oc tag "$SRC/$S@$D" "$DST/$S:latest" --reference-policy=local
+        echo "== Promovido $S@$D -> $DST =="
+        # 4) Esperar a que los pods nuevos estén LISTOS (pasaron su readinessProbe).
         sleep 5
-        oc rollout status "deploy/$(params.servicio)" --timeout=300s
-        oc annotate "deploy/$(params.servicio)" --overwrite \
+        oc rollout status "deploy/$S" -n "$DST" --timeout=300s
+        oc annotate "deploy/$S" -n "$DST" --overwrite \
           nubebank.io/commit="$(params.commit-corto)" nubebank.io/desplegado="$(date -u +%FT%TZ)"
-        echo "Desplegado $(params.servicio) @ $(params.commit-corto)"
+        echo "Desplegado $S @ $(params.commit-corto) en $DST"
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
   name: nubebank-ci
-  namespace: nubebank-dev
+  namespace: nubebank-ci
 spec:
   params:
     - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones | asistente" }
@@ -264,9 +322,10 @@ spec:
         - { name: servicio, value: $(params.servicio) }
         - { name: commit-corto, value: $(tasks.clonar-y-verificar.results.commit-corto) }
       workspaces: [{ name: fuente, workspace: fuente }]
-    - name: desplegar
+    - name: promover
       runAfter: [construir]
-      taskRef: { name: nubebank-desplegar }
+      taskRef: { name: nubebank-promover }
       params:
         - { name: servicio, value: $(params.servicio) }
         - { name: commit-corto, value: $(tasks.clonar-y-verificar.results.commit-corto) }
+        - { name: digest, value: $(tasks.construir.results.IMAGE_DIGEST) }

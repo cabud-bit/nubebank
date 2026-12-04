@@ -6,7 +6,7 @@
 # Tekton Chains genera en CADA clúster: Secret openshift-pipelines/signing-secrets).
 # Así solo corre lo que construyó nuestro pipeline a partir de nuestro código.
 #
-# Alcance (scopes) = LISTA DE PERMITIDOS: solo los repositorios de los 5
+# Alcance (scopes) = LISTA DE PERMITIDOS: solo los repositorios de los
 # servicios. Las imágenes de herramientas de backup (herramientas-backup-*) se
 # construyen fuera del pipeline y no están firmadas: quedan FUERA a propósito
 # (si se incluyeran, los backups dejarían de funcionar).
@@ -23,28 +23,120 @@
 # que la clave pública NO puede ir en Git. La rellena herramientas/instalar.sh
 # (fase firmas) leyendo signing-secrets. Una clave común para todos los alumnos
 # obligaría a repartir la PRIVADA: justo lo que una firma debe evitar.
+# CONSTRUIR EN UN PROYECTO, EJECUTAR EN OTRO (2026-12-04): la imagen se construye
+# y firma en nubebank-ci y se ejecuta en nubebank-dev. La firma dice "soy
+# …/nubebank-ci/<servicio>", pero el nodo descarga "…/nubebank-dev/<servicio>":
+# con MatchRepository NO coincidirían. Se usa ExactRepository: "en dev/<servicio>
+# solo valen firmas cuya identidad sea EXACTAMENTE ci/<servicio>". Como admite un
+# único repositorio, hay UNA política por servicio.
+#   (RemapIdentity parecía lo natural, pero compara como MatchRepoDigestOrExact,
+#    que rechaza las identidades sin etiqueta que pone Chains: ver arriba.)
+# El paso "promover" del pipeline copia también la firma (sha256-<hex>.sig) al
+# repositorio de dev: CRI-O la busca en el repositorio del que descarga.
 apiVersion: config.openshift.io/v1
 kind: ClusterImagePolicy
 metadata:
-  name: nubebank-servicios-firmados
+  name: nubebank-firmado-clientes
 spec:
   scopes:
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/clientes
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/cuentas
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/transferencias
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones
-    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/asistente
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/clientes     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/clientes      # donde se construye
   policy:
     rootOfTrust:
       policyType: PublicKey
       publicKey:
         keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
     signedIdentity:
-      # MatchRepository (no MatchRepoDigestOrExact): Chains firma con la identidad
-      # "…/nubebank-dev/<servicio>" (solo repositorio, sin etiqueta). CRI-O, con
-      # MatchRepoDigestOrExact, RECHAZA identidades que son solo un nombre
-      # ("Signature for identity … is not accepted"), aunque cosign las dé por buenas.
-      # MatchRepository acepta firmas de ESE repositorio; el digest de la imagen se
-      # sigue comprobando contra la firma, así que no se puede colar otra imagen.
-      matchPolicy: MatchRepository
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/clientes
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-cuentas
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/cuentas     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/cuentas      # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/cuentas
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-transferencias
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/transferencias     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/transferencias      # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/transferencias
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-auditoria
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/auditoria     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/auditoria      # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/auditoria
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-notificaciones
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/notificaciones     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/notificaciones      # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/notificaciones
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-asistente
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-dev/asistente     # donde se ejecuta (imagen promovida)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/asistente      # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/asistente

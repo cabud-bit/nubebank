@@ -1,0 +1,77 @@
+# =====================================================================
+#  Proyecto nubebank-ci: donde se CONSTRUYE (separado de donde se EJECUTA)
+# =====================================================================
+# Antes los builds (buildah, pods PRIVILEGIADOS) corrían en nubebank-dev, junto
+# al banco. Problemas:
+#   - nubebank-dev audita Pod Security a nivel "restricted": cada build dejaba
+#     una violación en el audit log (alerta PodSecurityViolation).
+#   - Un pod privilegiado en el mismo proyecto que las bases de datos y los
+#     secretos del banco: si un build se compromete, está al lado de todo.
+#   - La CPU de los builds competía con la cuota del banco (builds cancelados).
+#
+# Ahora:  nubebank-ci  ──construye, Chains firma──►  imagen + firma
+#                      ──promueve (oc tag)──────────►  nubebank-dev (solo ejecuta)
+# El mismo paso de promoción sirve mañana para otro entorno o el sitio de DR.
+#
+# Aquí NO hay secretos del banco, ni mesh, ni tráfico entrante.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nubebank-ci
+  labels:
+    banco: nubebank
+    entorno: ci
+    app.kubernetes.io/part-of: nubebank
+    argocd.argoproj.io/managed-by: openshift-gitops   # Argo CD gestiona pipeline y BuildConfigs
+    # Pod Security: los builds S2I son privilegiados y ESA es la razón de que vivan
+    # aquí y no en el proyecto del banco. Se declara explícitamente (y no lo
+    # decide el sincronizador de OpenShift) para que la excepción esté en Git.
+    security.openshift.io/scc.podSecurityLabelSync: "false"
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+  annotations:
+    openshift.io/display-name: "NubeBank - Integración continua"
+    openshift.io/description: "Construcción y firma de imágenes. Nada del banco se ejecuta aquí."
+    operator.tekton.dev/prune.resources: pipelinerun
+    operator.tekton.dev/prune.keep: "3"
+    operator.tekton.dev/prune.schedule: "15 * * * *"
+---
+# La CPU de CI ya no compite con el banco: cuota propia. Un build (1 CPU) y las
+# Tasks del pipeline van de uno en uno (cola del disparador).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: cuota-nubebank-ci
+  namespace: nubebank-ci
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 6Gi
+    pods: "15"
+    persistentvolumeclaims: "0"     # el pipeline usa emptyDir: sin discos
+    services.loadbalancers: "0"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: limites-contenedor
+  namespace: nubebank-ci
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 100m, memory: 128Mi }
+      default: { cpu: 500m, memory: 512Mi }
+      max: { cpu: "2", memory: 2Gi }
+---
+# Nadie necesita conectarse a un pod de CI: todo lo que hace es SALIR (GitHub,
+# npm, la API, el registry). Entrada denegada.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: nubebank-ci
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

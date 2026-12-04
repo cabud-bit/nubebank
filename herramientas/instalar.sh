@@ -122,6 +122,7 @@ fase_entorno() {
   git=$(repo_git); gh=${git#https://github.com/}; gh=${gh%.git}
   asegurar_ns nubebank-dev
   asegurar_ns nubebank-iam
+  asegurar_ns nubebank-ci
   oc create configmap nubebank-entorno -n nubebank-dev --dry-run=client -o yaml \
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=OIDC_ISSUER="$url/auth/realms/nubebank" \
@@ -133,6 +134,8 @@ fase_entorno() {
     --from-literal=URL_PUBLICA="$url" \
     --from-literal=URL_OAUTH="https://oauth-openshift.${dominio}" \
     --from-literal=KC_HOSTNAME="$url/auth" | oc apply -f - >/dev/null
+  # El disparador de CI (nubebank-ci) solo necesita saber qué repositorio vigilar.
+  oc create configmap nubebank-entorno -n nubebank-ci --dry-run=client -o yaml     --from-literal=REPO_GIT="$git" --from-literal=REPO_GITHUB="$gh" | oc apply -f - >/dev/null
   ok "dominio $dominio -> $url"
   ok "repositorio $git"
   ok "perfil $perfil"
@@ -356,6 +359,8 @@ fase_firmas() {
   done
   [ -n "$pub" ] || falla "Chains no ha generado openshift-pipelines/signing-secrets (¿fase cluster hecha?)"
   aplicar_plantilla plataforma/seguridad/40-politica-imagenes-firmadas.yaml "CLAVE_FIRMA_B64=$pub"
+  # Hasta 2026-12-04 era una sola política (se construía y ejecutaba en nubebank-dev).
+  oc delete clusterimagepolicy nubebank-servicios-firmados --ignore-not-found >/dev/null
 }
 
 # ---------------------------------------------------------------------
@@ -440,6 +445,7 @@ fase_permisos_argo() {
 fase_proyecto() {
   log "Proyectos"
   aplicar plataforma/01-proyecto-dev.yaml
+  aplicar plataforma/cicd/01-proyecto-ci.yaml     # donde se construye (separado del banco)
   # iam y eventos los rellena Argo CD, que necesita la etiqueta managed-by ANTES.
   local ns
   for ns in nubebank-iam nubebank-eventos; do
@@ -494,13 +500,13 @@ fase_admision() {
 # (PipelineRunPending) y el disparador las lanza de una en una (cuota).
 fase_imagenes() {
   log "Primeras imágenes"
-  esperar "Pipeline nubebank-ci (Argo CD)" 900 oc get pipeline nubebank-ci -n nubebank-dev
+  esperar "Pipeline nubebank-ci (Argo CD)" 900 oc get pipeline nubebank-ci -n nubebank-ci
   local s repo; repo=$(entorno REPO_GIT)
   for s in clientes cuentas transferencias auditoria notificaciones asistente; do
     if oc get istag "$s:latest" -n nubebank-dev >/dev/null 2>&1; then
       ok "$s (imagen ya construida)"; continue
     fi
-    if oc get pipelinerun -n nubebank-dev -l "nubebank.io/servicio=$s" \
+    if oc get pipelinerun -n nubebank-ci -l "nubebank.io/servicio=$s" \
          -o custom-columns=FIN:.status.completionTime --no-headers 2>/dev/null | grep -q '<none>'; then
       ok "$s (ya en cola)"; continue
     fi
@@ -509,7 +515,7 @@ apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
   generateName: ci-$s-
-  namespace: nubebank-dev
+  namespace: nubebank-ci
   labels: { nubebank.io/servicio: $s, nubebank.io/origen: instalador }
 spec:
   status: PipelineRunPending

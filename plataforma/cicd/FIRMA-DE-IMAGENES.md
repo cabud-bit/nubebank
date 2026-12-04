@@ -54,7 +54,7 @@ con Red Hat Trusted Artifact Signer.)
 ## Exigir la firma: `ClusterImagePolicy` (2026-12-02)
 
 `plataforma/seguridad/40-politica-imagenes-firmadas.yaml`: el **nodo (CRI-O) se niega a
-descargar** una imagen de los 5 servicios si no lleva una firma válida de nuestra clave.
+descargar** una imagen de los servicios si no lleva una firma válida de nuestra clave.
 
 Pasos que se siguieron (el orden importa):
 
@@ -81,6 +81,43 @@ de CRI-O exige etiqueta o digest en la identidad. Se cambió a `MatchRepository`
 se sigue verificando contra la firma). Lección: **verificar con la misma herramienta que
 aplicará la política**, no solo con cosign; y probar con `imagePullPolicy: Always`, porque
 una imagen ya en la caché del nodo no se vuelve a verificar.
+
+## Construir en `nubebank-ci`, ejecutar en `nubebank-dev` (2026-12-04)
+
+Los builds (buildah, pods privilegiados) salieron del proyecto del banco a `nubebank-ci`
+(`01-proyecto-ci.yaml`). El pipeline ya no "despliega": **promueve**.
+
+```
+nubebank-ci:  clonar-y-verificar ─► construir (Chains firma: identidad …/nubebank-ci/<svc>)
+                                       │
+                                       ▼ promover: espera la firma y copia con oc tag
+nubebank-dev: <svc>:sha256-<hex>.sig + .att ─► <svc>:<commit> ─► <svc>:latest ─► image trigger ─► rollout
+```
+
+Dos trampas, y cómo se resolvieron:
+
+1. **La identidad firmada no coincide con el repositorio del que se descarga.** La firma
+   dice `…/nubebank-ci/cuentas`; el nodo descarga `…/nubebank-dev/cuentas`. Con
+   `MatchRepository`, rechazo. `RemapIdentity` parecía lo natural, pero compara como
+   `MatchRepoDigestOrExact`, que ya sabíamos que rechaza las identidades de Chains (ver arriba).
+   Solución: `ExactRepository` (**"en dev/cuentas solo valen firmas de ci/cuentas"**). Admite
+   un único repositorio → **una `ClusterImagePolicy` por servicio**.
+2. **CRI-O busca la firma en el repositorio del que descarga.** Promover = copiar la imagen
+   **y** su firma (`sha256-<hex>.sig`), con `--reference-policy=local` para que el Deployment
+   descargue de `nubebank-dev` (el repositorio vigilado) y no de `nubebank-ci`. De paso se
+   cerró una carrera que existía antes: el Deployment se actualizaba en cuanto terminaba el
+   build, a veces **antes** de que Chains firmara. Ahora se promueve solo con la firma presente.
+
+Pruebas (directamente contra CRI-O, `crictl pull` en el nodo):
+
+| Imagen | Resultado |
+|---|---|
+| `nubebank-dev/cuentas@9ccf8c27…` (construida en ci, promovida con su firma) | ✅ descargada y en ejecución |
+| `nubebank-dev/cuentas@424cc6ab…` (antigua, firmada como `…/nubebank-dev/cuentas`) | ❌ `SignatureValidationFailed: Signature for identity "…/nubebank-dev/cuentas" …` |
+
+Consecuencia del segundo resultado: al cambiar la política, **todas** las imágenes
+anteriores dejan de poder descargarse (siguen corriendo desde la caché del nodo). Por eso,
+justo después de aplicar la política, se reconstruyeron los 6 servicios con el pipeline nuevo.
 
 ## Pendiente
 
