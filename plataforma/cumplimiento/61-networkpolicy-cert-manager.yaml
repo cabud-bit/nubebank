@@ -1,0 +1,75 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS 1.3: NetworkPolicy en los proyectos de cert-manager
+# =====================================================================
+# Control configure-network-policies-namespaces (alta): todo proyecto que no
+# sea del plano de control debe tener NetworkPolicy. Al instalar cert-manager
+# (60-certificado-ingress.yaml) aparecieron dos proyectos sin ninguna.
+#
+# Solo ENTRADA (como external-secrets-operator): la salida la necesitan para
+# hablar con el API server y es la que menos riesgo tiene aquí.
+#   cert-manager           -> webhook (10250) solo desde el API server (red del host)
+#                             + métricas (9402) solo desde Prometheus
+#   cert-manager-operator  -> métricas (8443) solo desde Prometheus
+#
+# Aplicar a mano como admin:
+#   oc apply -f plataforma/cumplimiento/61-networkpolicy-cert-manager.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-entrada
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: webhook-desde-api-server
+  namespace: cert-manager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: webhook
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # El kube-apiserver corre en la red del nodo: en OVN-Kubernetes ese
+        # tráfico se selecciona con esta etiqueta (no con un namespace normal).
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/host-network: ""
+      ports:
+        - { port: 10250, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metricas-desde-prometheus
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-monitoring
+      ports:
+        - { port: 9402, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solo-metricas
+  namespace: cert-manager-operator
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-monitoring
+      ports:
+        - { port: 8443, protocol: TCP }
