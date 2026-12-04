@@ -324,7 +324,7 @@ pods_fuera_del_mesh() {
   for p in $(oc get pods -n "$MESH_NS" --field-selector=status.phase=Running -o name); do
     # Señal de enrolado: ztunnel escucha el 15008 (hex 3AA0) dentro del pod.
     oc exec -n "$MESH_NS" "${p#pod/}" -- sh -c \
-      "grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null" </dev/null \
+      "grep -qiE ':3AA0 [0-9A-F]+:[0-9A-F]+ 0A ' /proc/net/tcp /proc/net/tcp6 2>/dev/null" </dev/null 2>/dev/null \
       || echo "${p#pod/}"
   done
 }
@@ -610,13 +610,16 @@ fase_oauth() {
   # openshift-config: el operador de Vault no puede crear políticas nuevas sin el
   # token raíz. Rotarlo = volver a ejecutar esta fase.)
   t=$(token_operador)
-  vexec "$t" "vault kv get -mount=nubebank -field=client-secret dev/keycloak/openshift-cliente" </dev/null \
-    | oc create secret generic keycloak-cliente-openshift -n openshift-config --from-file=clientSecret=/dev/stdin \
-        --dry-run=client -o yaml | oc apply -f - >/dev/null
+  # Fichero temporal (umask 077) y no /dev/stdin: el oc de Windows no lo admite.
+  d=$(umask 077; mktemp -d)
+  vexec "$t" "vault kv get -mount=nubebank -field=client-secret dev/keycloak/openshift-cliente" </dev/null > "$d/s"
+  [ -s "$d/s" ] || { rm -rf "$d"; falla "no pude leer dev/keycloak/openshift-cliente de Vault"; }
+  oc create secret generic keycloak-cliente-openshift -n openshift-config --from-file=clientSecret="$d/s" \
+    --dry-run=client -o yaml | oc apply -f - >/dev/null
+  rm -f "$d/s"
   ok "Secret keycloak-cliente-openshift (desde Vault)"
   # CA que firma la ruta de Keycloak: la del banco (cert-manager) o, si no existe,
   # la del router por defecto.
-  d=$(mktemp -d)
   oc get secret nubebank-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d > "$d/ca.crt" || true
   [ -s "$d/ca.crt" ] || oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' > "$d/ca.crt"
   oc create configmap keycloak-ca -n openshift-config --from-file=ca.crt="$d/ca.crt" --dry-run=client -o yaml | oc apply -f - >/dev/null
