@@ -1,0 +1,80 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS 10: la AUDITORÍA del clúster sale del nodo
+# =====================================================================
+# Control audit-log-forwarding-enabled (req. 10.3.3 / 10.5: proteger los
+# registros de auditoría y conservarlos). Hasta ahora el log de auditoría del
+# API server (quién hizo qué, cuándo, con qué contenido: perfil
+# WriteRequestBodies) vivía SOLO en el disco del nodo: quien comprometiera el
+# nodo podía borrar sus huellas, y al rotar se perdía.
+#
+#   API server ──audit──► Vector (DaemonSet del collector) ──► LokiStack ──► S3
+#                               ClusterLogForwarder              (consultas)  (almacen-s3,
+#                                                                              bucket propio)
+#
+# - Solo el log de AUDITORÍA (inputRefs: [audit]). Los logs de aplicaciones e
+#   infraestructura se pueden añadir después; aquí manda el requisito.
+# - LokiStack tamaño 1x.demo (una réplica por componente): laboratorio.
+#   Producción: 1x.small o mayor, con réplicas, y el S3 en OTRO sitio.
+# - LIMITACIÓN DE LAB: el S3 está en este mismo clúster. En el lab de 2 sitios
+#   el almacén se moverá al sitio de DR: entonces sí sale "fuera del clúster".
+# - Retención: 90 días consultables en Loki (PCI 10.5.1 pide 12 meses en total,
+#   3 inmediatamente disponibles; los 12 meses son del almacenamiento de objetos).
+#
+# Credenciales del S3 y bucket: los crea instalar.sh (fase "auditoria"); este
+# fichero no lleva secretos. Aplicar a mano como admin, después de los operadores:
+#   bash herramientas/instalar.sh auditoria
+
+# ---------- Operadores ----------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-operators-redhat
+  labels:
+    openshift.io/cluster-monitoring: "true"
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-operators-redhat
+  namespace: openshift-operators-redhat
+spec: {}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: loki-operator
+  namespace: openshift-operators-redhat
+spec:
+  name: loki-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable-6.7
+  installPlanApproval: Automatic
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-logging
+  labels:
+    openshift.io/cluster-monitoring: "true"
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: cluster-logging
+  namespace: openshift-logging
+spec:
+  upgradeStrategy: Default
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: cluster-logging
+  namespace: openshift-logging
+spec:
+  name: cluster-logging
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable-6.7
+  installPlanApproval: Automatic

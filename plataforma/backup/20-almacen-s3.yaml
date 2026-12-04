@@ -135,3 +135,25 @@ spec:
               nubebank.io/rol: backup
       ports:
         - port: 7070
+---
+# Loki (auditoría del clúster, plataforma/observabilidad/70-logging-auditoria.yaml)
+# guarda sus bloques en este almacén, en un bucket propio (nubebank-auditoria)
+# con credenciales propias. Solo los componentes de Loki, no todo openshift-logging.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-auditoria
+  namespace: nubebank-almacen
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-logging
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: lokistack
+      ports:
+        - port: 7070

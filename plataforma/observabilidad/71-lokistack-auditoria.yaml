@@ -1,0 +1,96 @@
+# =====================================================================
+#  LokiStack + ClusterLogForwarder de la AUDITORÍA (ver 70-logging-auditoria.yaml)
+# =====================================================================
+# Requiere (los crea instalar.sh, fase "auditoria"):
+#   Secret loki-s3 en openshift-logging (endpoint, bucketnames, access_key_id,
+#   access_key_secret, region) apuntando al bucket nubebank-auditoria del almacén S3.
+apiVersion: loki.grafana.com/v1
+kind: LokiStack
+metadata:
+  name: nubebank-logs
+  namespace: openshift-logging
+spec:
+  size: 1x.demo
+  managementState: Managed
+  storage:
+    schemas:
+      - version: v13
+        effectiveDate: "2026-12-04"
+    secret:
+      name: loki-s3
+      type: s3
+  storageClassName: crc-csi-hostpath-provisioner
+  tenants:
+    mode: openshift-logging
+  limits:
+    global:
+      # La auditoría con WriteRequestBodies llega a ráfagas (y al arrancar, con
+      # todo el atraso del nodo): con los 4/6 MB/s de 1x.demo, Loki respondía 429.
+      ingestion:
+        ingestionRate: 8
+        ingestionBurstSize: 16
+      retention:
+        days: 90
+---
+# Identidad del recolector: SOLO puede leer la auditoría y escribir en Loki.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recolector-auditoria
+  namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: recolector-auditoria-leer
+subjects:
+  - { kind: ServiceAccount, name: recolector-auditoria, namespace: openshift-logging }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: collect-audit-logs }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: recolector-auditoria-escribir
+subjects:
+  - { kind: ServiceAccount, name: recolector-auditoria, namespace: openshift-logging }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: logging-collector-logs-writer }
+---
+# Quién puede LEER la auditoría en Loki (el tenant "audit"). Sin binding aquí:
+# se concede a un grupo concreto (p. ej. el de los auditores del banco). Los
+# cluster-admin ya pueden.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: auditoria-lectura
+rules:
+  - apiGroups: [loki.grafana.com]
+    resources: [audit]
+    resourceNames: [logs]
+    verbs: [get]
+---
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: auditoria
+  namespace: openshift-logging
+spec:
+  serviceAccount:
+    name: recolector-auditoria
+  outputs:
+    - name: loki-auditoria
+      type: lokiStack
+      lokiStack:
+        target:
+          name: nubebank-logs
+          namespace: openshift-logging
+        authentication:
+          token:
+            from: serviceAccount
+      tls:
+        ca:
+          key: service-ca.crt
+          configMapName: openshift-service-ca.crt
+  pipelines:
+    - name: auditoria
+      inputRefs: [audit]
+      outputRefs: [loki-auditoria]

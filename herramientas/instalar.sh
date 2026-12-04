@@ -634,7 +634,44 @@ fase_oauth() {
   ok "Entrar: consola -> botón \"keycloak\" (usuario y contraseña inicial en \$SECRETOS/plataforma-admin.json)"
 }
 
-FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento oauth)
+# ---------------------------------------------------------------------
+# Fase "auditoria": la auditoría del API server sale del nodo (Loki sobre S3)
+# ---------------------------------------------------------------------
+# Requiere la fase kasten (almacén S3). Bucket PROPIO (nubebank-auditoria).
+# LIMITACIÓN DE LAB: el almacén solo tiene usuario raíz (sin IAM): Loki usa sus
+# credenciales. En el S3 del sitio de DR: un usuario por bucket.
+fase_auditoria() {
+  log "Auditoría: OpenShift Logging + Loki"
+  aplicar plataforma/observabilidad/70-logging-auditoria.yaml
+  esperar "operator Loki" 900 csv_listo loki-operator openshift-operators-redhat
+  esperar "operator Logging" 900 csv_listo cluster-logging openshift-logging
+  S3_AK=$(oc get secret almacen-s3-credenciales -n nubebank-almacen -o jsonpath='{.data.access-key}' | base64 -d)
+  S3_SK=$(oc get secret almacen-s3-credenciales -n nubebank-almacen -o jsonpath='{.data.secret-key}' | base64 -d)
+  [ -n "$S3_AK" ] || falla "no hay almacén S3 (fase kasten)"
+  aplicar plataforma/backup/20-almacen-s3.yaml          # incluye la NetworkPolicy loki-auditoria
+  oc port-forward -n nubebank-almacen svc/almacen-s3 17070:7070 >/dev/null 2>&1 &
+  local pf=$! codigo
+  esperar "túnel al almacén" 60 curl -s -o /dev/null http://127.0.0.1:17070/
+  if [ "$(s3 HEAD /nubebank-auditoria)" = 200 ]; then
+    ok "bucket nubebank-auditoria (ya existía)"
+  else
+    codigo=$(s3 PUT /nubebank-auditoria)
+    [ "$codigo" = 200 ] || { kill "$pf" 2>/dev/null; falla "no pude crear el bucket (HTTP $codigo)"; }
+    ok "bucket nubebank-auditoria (creado)"
+  fi
+  kill "$pf" 2>/dev/null || true
+  oc create secret generic loki-s3 -n openshift-logging --dry-run=client -o yaml \
+    --from-literal=endpoint=http://almacen-s3.nubebank-almacen.svc:7070 \
+    --from-literal=bucketnames=nubebank-auditoria --from-literal=region=us-east-1 \
+    --from-literal=access_key_id="$S3_AK" --from-literal=access_key_secret="$S3_SK" \
+    --from-literal=forcepathstyle=true | oc apply -f - >/dev/null
+  ok "Secret loki-s3"
+  aplicar plataforma/observabilidad/71-lokistack-auditoria.yaml
+  esperar "LokiStack lista" 1200 sh -c '[ "$(oc get lokistack nubebank-logs -n openshift-logging -o jsonpath="{.status.conditions[?(@.type==\"Ready\")].status}")" = True ]'
+  esperar "ClusterLogForwarder listo" 600 sh -c '[ "$(oc get clusterlogforwarder auditoria -n openshift-logging -o jsonpath="{.status.conditions[?(@.type==\"Ready\")].status}")" = True ]'
+}
+
+FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento oauth auditoria)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"
