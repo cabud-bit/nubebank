@@ -671,7 +671,37 @@ fase_auditoria() {
   esperar "ClusterLogForwarder listo" 600 sh -c '[ "$(oc get clusterlogforwarder auditoria -n openshift-logging -o jsonpath="{.status.conditions[?(@.type==\"Ready\")].status}")" = True ]'
 }
 
-FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento oauth auditoria)
+# ---------------------------------------------------------------------
+# Fase "rhacs": Red Hat Advanced Cluster Security (Central + SecuredCluster)
+# ---------------------------------------------------------------------
+# Control PCI acs-sensor-exists. Dimensionado de lab (ver 71-rhacs-central.yaml).
+# Contraseña de "admin" de la consola de RHACS: Secret central-htpasswd (stackrox).
+fase_rhacs() {
+  pieza cumplimiento || { log "RHACS: omitido (--sin cumplimiento)"; return 0; }
+  log "RHACS"
+  aplicar plataforma/cumplimiento/70-rhacs.yaml
+  esperar "operator RHACS" 900 csv_listo rhacs-operator rhacs-operator
+  aplicar plataforma/cumplimiento/71-rhacs-central.yaml
+  # La primera vez descarga ~2 GB de imagen (el kubelet descarga de una en una).
+  esperar "Central desplegado" 2400 oc rollout status deploy/central -n stackrox --timeout=10s
+  # El SecuredCluster necesita un "cluster registration secret" (CRS) emitido por
+  # Central. Se genera con el roxctl que trae la propia imagen de Central, una vez.
+  if ! oc get secret cluster-registration-secret -n stackrox >/dev/null 2>&1 \
+     && ! oc get secret sensor-tls -n stackrox >/dev/null 2>&1; then
+    local d; d=$(umask 077; mktemp -d)
+    oc exec -n stackrox deploy/central -- env \
+      ROX_ADMIN_PASSWORD="$(oc get secret central-htpasswd -n stackrox -o jsonpath='{.data.password}' | base64 -d)" \
+      roxctl central crs generate nubebank-crc --max-clusters=1 --valid-for=1h -e localhost:8443 --insecure-skip-tls-verify -o - </dev/null > "$d/crs.yaml" \
+      || { rm -rf "$d"; falla "no pude generar el CRS de RHACS"; }
+    oc apply -n stackrox -f "$d/crs.yaml" >/dev/null; rm -rf "$d"
+    ok "Cluster registration secret (emitido por Central)"
+  fi
+  esperar "Sensor conectado" 900 oc rollout status deploy/sensor -n stackrox --timeout=10s
+  esperar "Collector en el nodo" 600 oc rollout status ds/collector -n stackrox --timeout=10s
+  ok "Consola: https://$(oc get route central -n stackrox -o jsonpath='{.spec.host}') (usuario admin)"
+}
+
+FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento rhacs oauth auditoria)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"

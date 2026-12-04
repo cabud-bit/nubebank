@@ -1,0 +1,73 @@
+# =====================================================================
+#  Cumplimiento PCI-DSS: Red Hat Advanced Cluster Security (RHACS / StackRox)
+# =====================================================================
+# Control acs-sensor-exists (req. 5, 6.3.3, 11.5: detección de amenazas y
+# vulnerabilidades). Lo que aporta y no tenía el banco:
+#   - Tiempo de EJECUCIÓN: qué procesos arrancan en cada contenedor, conexiones
+#     de red reales, alertas ("shell dentro de un pod de producción",
+#     "minero de criptomonedas", "escalada de privilegios").
+#   - ADMISIÓN: bloquea despliegues que violan políticas (imagen :latest,
+#     privilegiado, secretos en variables de entorno...).
+#   - Cumplimiento continuo (también PCI) e inventario de riesgo por despliegue.
+#
+#   Central (consola + base de datos)  ◄── Sensor + Collector + Admission Control
+#   namespace stackrox                     (SecuredCluster, en ESTE mismo clúster)
+#
+# Dimensionado de LAB (CRC con 44 GB): una réplica de todo y SIN escáner de
+# imágenes propio (Scanner V4 pide 4-5 GB). El escaneo de vulnerabilidades lo
+# cubren hoy el Container Security Operator y la auditoría del pipeline (fase 7).
+# Producción: Central en un clúster de gestión aparte, Scanner V4 activado.
+#
+# Operator de clúster: FUERA de Argo CD. Aplicar a mano como admin:
+#   bash herramientas/instalar.sh rhacs
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rhacs-operator
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: rhacs-operator
+  namespace: rhacs-operator
+spec: {}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: rhacs-operator
+  namespace: rhacs-operator
+spec:
+  name: rhacs-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  channel: stable
+  installPlanApproval: Automatic
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stackrox
+  labels:
+    app.kubernetes.io/part-of: nubebank
+---
+# NetworkPolicy del proyecto del operador (control configure-network-policies-namespaces).
+# Los proyectos stackrox los protege RHACS con sus propias NetworkPolicies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: solo-metricas-y-webhook
+  namespace: rhacs-operator
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-monitoring
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/host-network: ""

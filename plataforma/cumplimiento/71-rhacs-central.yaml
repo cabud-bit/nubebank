@@ -1,0 +1,66 @@
+# =====================================================================
+#  RHACS: Central + SecuredCluster (ver 70-rhacs.yaml para el operador)
+# =====================================================================
+# Los dos en el proyecto "stackrox": con Central en el MISMO proyecto, el Sensor
+# lo encuentra solo (centralEndpoint vacío) y el operador le da sus certificados.
+# Producción: Central en un clúster de gestión y un SecuredCluster por clúster,
+# con un "cluster registration secret" generado en Central.
+#
+# Dimensionado de LAB. Lo que se recorta y por qué:
+#   - Scanner V4 DESACTIVADO (pide 4-5 GB). Vulnerabilidades: Container Security
+#     Operator + auditoría del pipeline. Pendiente cuando haya memoria.
+#   - Admission Control: 1 réplica y failurePolicy Ignore (si RHACS cae, el clúster
+#     sigue desplegando). Producción: 3 réplicas y Fail en proyectos del banco.
+#   - Base de datos de Central: 20 Gi (el valor por defecto es 100 Gi).
+#   - Central, su base de datos y el Sensor piden 500m CPU (por defecto 1-4 CPU).
+#   - Telemetría a Red Hat DESACTIVADA (datos de un banco no salen sin contrato).
+apiVersion: platform.stackrox.io/v1alpha1
+kind: Central
+metadata:
+  name: stackrox-central-services
+  namespace: stackrox
+spec:
+  central:
+    exposure:
+      route:
+        enabled: true             # consola de RHACS: central-stackrox.<dominio>
+    telemetry:
+      enabled: false
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits:   { cpu: "2",  memory: 4Gi }
+    db:
+      persistence:
+        persistentVolumeClaim:
+          claimName: central-db
+          size: 20Gi
+      resources:
+        requests: { cpu: 500m, memory: 1Gi }
+        limits:   { cpu: "2",  memory: 4Gi }
+  scannerV4:
+    scannerComponent: Disabled
+---
+apiVersion: platform.stackrox.io/v1alpha1
+kind: SecuredCluster
+metadata:
+  name: stackrox-secured-cluster-services
+  namespace: stackrox
+spec:
+  clusterName: nubebank-crc
+  clusterLabels:
+    entorno: lab
+  sensor:
+    # Por defecto pide 2 CPU / 4 Gi: en un nodo de 12 CPU no cabía (Pending,
+    # "Insufficient cpu"). Un clúster pequeño necesita mucho menos.
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits:   { cpu: "2",  memory: 4Gi }
+  admissionControl:
+    replicas: 1
+    enforcement: Enabled
+    failurePolicy: Ignore
+    bypass: BreakGlassAnnotation
+  perNode:
+    taintToleration: TolerateTaints
+  scannerV4:
+    scannerComponent: Disabled
