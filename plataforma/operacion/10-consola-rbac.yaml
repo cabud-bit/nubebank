@@ -7,8 +7,10 @@
 #   - ningún verbo de escritura: no reinicia, no escala, no borra. Arreglar
 #     algo es un commit en Git (Argo CD lo aplica) o un administrador con oc.
 #
-# "get pods" en un proyecto es además lo que exige Thanos (puerto tenancy) para
-# devolver sus métricas: la consola solo ve las métricas de lo que ya puede ver.
+# Thanos (puerto tenancy, 9092) solo devuelve las métricas de un proyecto a quien
+# puede "get pods.metrics.k8s.io" en él (ver el Secret
+# openshift-monitoring/thanos-querier-kube-rbac-proxy). Es el permiso de lectura
+# de métricas de pods, distinto de "get pods": sin él, 403 aunque se vean los pods.
 #
 # De la plataforma (varios proyectos + un ClusterRole): lo aplica instalar.sh,
 # fase "consola". No va en Argo CD (que no crea objetos de ámbito clúster).
@@ -22,6 +24,9 @@ rules:
   - apiGroups: [""]
     resources: [pods, pods/log, events, services, endpoints, persistentvolumeclaims]
     verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]                    # lo que comprueba Thanos (tenancy)
+    resources: [pods]
+    verbs: [get, list]
   - apiGroups: [apps]
     resources: [deployments, statefulsets, replicasets]
     verbs: [get, list, watch]

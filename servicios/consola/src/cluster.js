@@ -7,7 +7,7 @@
 // concedido SOLO en los proyectos del banco. Sin secrets, sin exec, sin escribir.
 //
 // Prometheus: Thanos Querier por el puerto "tenancy" (9092). Exige el parámetro
-// namespace= y comprueba que el token pueda "get pods" en ese proyecto: la
+// namespace= y comprueba que el token pueda "get pods.metrics.k8s.io" ahí: la
 // consola solo ve las métricas de los proyectos que ya puede ver.
 //
 // Certificados: la CA del API server y la del service-ca (Thanos) vienen en el

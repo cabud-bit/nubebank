@@ -11,7 +11,8 @@
 #      conexión con la VM. Solo un arranque limpio lo arregla.)
 #
 # Después espera a que la API y el pod de Vault respondan, abre Vault
-# (vault-abrir.ps1) y muestra un resumen de lo que no está sano.
+# (vault-abrir.ps1), reengancha al mesh los pods que ztunnel perdió al
+# reiniciarse (mesh-reenganchar.ps1) y muestra un resumen de lo que no está sano.
 #
 # Uso:   .\herramientas\crc-arrancar.ps1            # automático
 #        .\herramientas\crc-arrancar.ps1 -Forzar    # stop + start siempre
@@ -80,7 +81,16 @@ try {
     # --- 4. Abrir Vault -----------------------------------------------
     & "$PSScriptRoot\vault-abrir.ps1"
 
-    # --- 5. Resumen de salud ------------------------------------------
+    # --- 5. Mesh: reenganchar los pods que ztunnel perdió al reiniciarse --
+    # Tras un reinicio del CRC, los pods anteriores a ztunnel rechazan
+    # conexiones nuevas (banco en 502). Ver herramientas/mesh-reenganchar.ps1.
+    Wait-Condicion "ztunnel listo" {
+        $z = oc get pods -n ztunnel -l app=ztunnel -o jsonpath='{.items[*].status.containerStatuses[0].ready}' 2>$null
+        $z -and ($z -notmatch 'false')
+    }
+    & "$PSScriptRoot\mesh-reenganchar.ps1" -Reparar
+
+    # --- 6. Resumen de salud ------------------------------------------
     Write-Host "`nPods no sanos en los proyectos nubebank-* (pueden tardar unos minutos más):"
     $pods = oc get pods -A -o json | ConvertFrom-Json
     $malos = $pods.items | Where-Object {
@@ -92,7 +102,8 @@ try {
     } else {
         Write-Host "  ninguno" -ForegroundColor Green
     }
-    Write-Host "`nListo. Para tu propia sesión de oc: oc login -u kubeadmin https://api.crc.testing:6443"
+    Write-Host "`nListo. Para tu propia sesión de oc: oc login --web https://api.crc.testing:6443 (Keycloak, realm operaciones)."
+    Write-Host "Si Keycloak no responde: plataforma/iam/RUNBOOK-ACCESO-EMERGENCIA.md"
 }
 finally {
     $env:KUBECONFIG = $kubeconfigAntes
