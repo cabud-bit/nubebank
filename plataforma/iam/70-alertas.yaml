@@ -1,0 +1,48 @@
+# =====================================================================
+#  ALERTAS de identidad: Keycloak es la PUERTA de todo
+# =====================================================================
+# Si Keycloak no responde:
+#   - los CLIENTES no pueden iniciar sesión en la banca (realm nubebank);
+#   - el PERSONAL no puede entrar a la consola de OpenShift (realm operaciones:
+#     es el ÚNICO proveedor de login del clúster, ver 60-oauth-keycloak.yaml).
+# Por eso es "critical" y dispara pronto: hay que enterarse ANTES de necesitar entrar.
+# Qué hacer: plataforma/iam/RUNBOOK-ACCESO-EMERGENCIA.md (acceso break-glass sin Keycloak).
+#
+# Fuente: kube-state-metrics (Prometheus de la plataforma). La regla vive en
+# nubebank-iam y la evalúa el Thanos Ruler de cargas de usuario, que solo ve
+# las series de este proyecto. No depende de que Keycloak exponga métricas:
+# si Keycloak está caído, sus propias métricas tampoco estarían.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nubebank-alertas-identidad
+  namespace: nubebank-iam
+  labels:
+    app.kubernetes.io/part-of: nubebank
+spec:
+  groups:
+    - name: nubebank.identidad
+      rules:
+        - alert: NubeBankKeycloakCaido
+          # readiness = /auth/health/ready: Keycloak arrancado y con su base de datos.
+          expr: kube_deployment_status_replicas_available{namespace="nubebank-iam", deployment="keycloak"} < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Keycloak sin réplicas listas: nadie puede iniciar sesión (clientes ni consola de OpenShift)"
+            description: "Entrar con el acceso de emergencia (kubeconfig con certificado) y revisar: oc get pods,events -n nubebank-iam. Runbook: plataforma/iam/RUNBOOK-ACCESO-EMERGENCIA.md"
+        - alert: NubeBankKeycloakDesaparecido
+          # Si borran el Deployment, la serie de arriba deja de existir y "< 1" nunca se cumple.
+          expr: absent(kube_deployment_status_replicas_available{namespace="nubebank-iam", deployment="keycloak"})
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "No existe el Deployment de Keycloak en nubebank-iam"
+            description: "¿Borrado o sin sincronizar? Revisar la app nubebank-plataforma en Argo CD. Runbook: plataforma/iam/RUNBOOK-ACCESO-EMERGENCIA.md"
+        - alert: NubeBankKeycloakReiniciando
+          # Aviso temprano: aún responde, pero se cae y vuelve (memoria, base de datos...).
+          expr: increase(kube_pod_container_status_restarts_total{namespace="nubebank-iam", container="keycloak"}[30m]) > 2
+          labels: { severity: warning }
+          annotations:
+            summary: "Keycloak se ha reiniciado {{ $value | humanize }} veces en 30 minutos"
+            description: "Revisar oc logs --previous del pod {{ $labels.pod }} en nubebank-iam antes de que deje de levantar."
