@@ -76,6 +76,24 @@ spec:
           resources:
             requests: { cpu: 20m, memory: 96Mi }
             limits: { cpu: 300m, memory: 256Mi }
+          volumeMounts:
+            - { name: ca-confianza, mountPath: /etc/ca-confianza, readOnly: true }
+      volumes:
+        - name: ca-confianza
+          configMap: { name: ca-confianza, optional: true }
+---
+# CAs de confianza del CLÚSTER (incluida la que firma el certificado del router:
+# en este laboratorio, "NubeBank CA raíz", ver spec.trustedCA del Proxy).
+# OpenShift rellena el contenido solo por llevar esta etiqueta: nada fijo en Git.
+# Sin ella, las pruebas por la URL pública fallan con UNABLE_TO_VERIFY_LEAF_SIGNATURE.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ca-confianza
+  namespace: nubebank-operacion
+  labels:
+    app.kubernetes.io/part-of: nubebank
+    config.openshift.io/inject-trusted-cabundle: "true"
 ---
 apiVersion: v1
 kind: Service

@@ -11,7 +11,8 @@
 // consola solo ve las métricas de los proyectos que ya puede ver.
 //
 // Certificados: la CA del API server y la del service-ca (Thanos) vienen en el
-// volumen de la ServiceAccount; package.json los junta en NODE_EXTRA_CA_CERTS.
+// volumen de la ServiceAccount; la del router (URL pública), en el ConfigMap
+// ca-confianza. package.json los junta en NODE_EXTRA_CA_CERTS.
 
 const fs = require("node:fs");
 

@@ -1,11 +1,11 @@
 {
   "name": "nubebank-consola",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "NubeBank (ficticio) - Consola de operación: estado, alertas, pruebas sintéticas y diagnóstico (solo lectura)",
   "main": "src/server.js",
   "private": true,
   "scripts": {
-    "start": "cat /var/run/secrets/kubernetes.io/serviceaccount/ca.crt /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt > /tmp/ca-cluster.pem && NODE_EXTRA_CA_CERTS=/tmp/ca-cluster.pem exec node src/server.js"
+    "start": "cat /var/run/secrets/kubernetes.io/serviceaccount/ca.crt /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt $(ls /etc/ca-confianza/ca-bundle.crt 2>/dev/null) > /tmp/ca-cluster.pem && NODE_EXTRA_CA_CERTS=/tmp/ca-cluster.pem exec node src/server.js"
   },
   "engines": {
     "node": ">=20"
