@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NubeBank · Consola de operación</title>
+  <style>
+    :root { --bg:#f4f6fb; --panel:#fff; --text:#18213a; --muted:#6b7591; --line:#e2e6f0; --brand:#1f4fd8; --brand-2:#0fb5a8; --ok:#12a26b; --danger:#d63b3b; --warn:#c98a00; --info:#1f4fd8; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: linear-gradient(120deg, #18213a, var(--brand)); color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    header h1 { font-size: 1.25rem; } header h1 span { opacity: .8; font-weight: 400; }
+    .tag { background: rgba(255,255,255,.18); padding: 4px 10px; border-radius: 999px; font-size: .8rem; }
+    nav { background: var(--panel); border-bottom: 1px solid var(--line); display: flex; gap: 4px; padding: 0 16px; overflow-x: auto; }
+    nav button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 12px 14px; font-size: .92rem; color: var(--muted); cursor: pointer; white-space: nowrap; }
+    nav button.activa { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px 16px; display: grid; gap: 18px; }
+    .vista { display: none; gap: 18px; } .vista.activa { display: grid; }
+    .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+    .kpis { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+    .card.ok { border-left: 5px solid var(--ok); } .card.degradado, .card.aviso { border-left: 5px solid var(--warn); }
+    .card.caido, .card.desconocido, .card.fallo { border-left: 5px solid var(--danger); }
+    .clic { cursor: pointer; transition: box-shadow .15s; } .clic:hover { box-shadow: 0 4px 14px rgba(24,33,58,.12); }
+    h2 { font-size: 1.05rem; margin-bottom: 10px; } h3 { font-size: .95rem; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .kpi { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); font-size: .83rem; }
+    .fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .mono { font-family: Consolas, monospace; font-size: .8rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+    .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 700; white-space: nowrap; }
+    .p-ok, .p-Synced, .p-Healthy, .p-inactive { background: #dcf5ea; color: var(--ok); }
+    .p-aviso, .p-degradado, .p-pending, .p-warning, .p-Progressing, .p-OutOfSync { background: #fff1d6; color: var(--warn); }
+    .p-fallo, .p-caido, .p-desconocido, .p-firing, .p-critical, .p-Degraded, .p-Missing, .p-Unknown { background: #fde2e2; color: var(--danger); }
+    .metricas { display: flex; gap: 12px; margin-top: 8px; font-size: .8rem; color: var(--muted); flex-wrap: wrap; }
+    .metricas b { color: var(--text); font-variant-numeric: tabular-nums; }
+    button.accion { background: var(--brand); color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; font-size: .88rem; cursor: pointer; }
+    button.accion:disabled { opacity: .5; cursor: wait; } button.sec { background: #e9eefb; color: var(--brand); }
+    a.link, button.link { color: var(--brand); background: none; border: 0; cursor: pointer; font: inherit; text-decoration: underline; padding: 0; }
+    input, select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: .88rem; }
+    .controles { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    pre.log { background: #0f1629; color: #d5dbeb; border-radius: 8px; padding: 10px 12px; font-size: .76rem; line-height: 1.45; overflow: auto; max-height: 360px; white-space: pre-wrap; word-break: break-word; }
+    pre.log .error { color: #ff8f8f; } pre.log .warn { color: #ffd479; }
+    .vacio { padding: 18px; text-align: center; color: var(--muted); }
+    .aviso-caja { background: #fff8e6; border: 1px solid #f3d999; color: #7a5600; border-radius: 10px; padding: 10px 14px; font-size: .86rem; }
+    footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 16px 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🛠️ NubeBank <span>· Consola de operación</span></h1>
+    <div class="controles"><span class="tag" id="actualizado">…</span><span class="tag" id="usuario">…</span>
+      <button id="salir" type="button" style="background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:999px;padding:4px 12px;cursor:pointer;font-size:.8rem">Salir</button></div>
+  </header>
+  <nav id="menu">
+    <button data-vista="estado" class="activa">Estado</button>
+    <button data-vista="alertas">Alertas</button>
+    <button data-vista="pruebas">Pruebas</button>
+    <button data-vista="diagnostico">Diagnóstico</button>
+    <button data-vista="rastrear">Rastrear petición</button>
+  </nav>
+  <main>
+    <!-- ESTADO -->
+    <section class="vista activa" id="v-estado">
+      <div class="kpis">
+        <div class="card"><div class="muted">Piezas sanas</div><div class="kpi" id="kOk">–</div></div>
+        <div class="card"><div class="muted">Degradadas</div><div class="kpi" id="kDeg">–</div></div>
+        <div class="card"><div class="muted">Caídas</div><div class="kpi" id="kCaidas">–</div></div>
+        <div class="card"><div class="muted">Alertas disparadas</div><div class="kpi" id="kAlertas">–</div></div>
+      </div>
+      <div id="grupos"></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
+        <section class="card"><h2>GitOps (Argo CD)</h2><div class="table-wrap"><table><thead><tr><th>Aplicación</th><th>Git</th><th>Salud</th><th>Detalle</th></tr></thead><tbody id="tGitops"></tbody></table></div></section>
+        <section class="card"><h2>Kafka: mensajes pendientes por consumidor</h2><div id="kafka" class="muted">–</div>
+          <p class="muted" style="margin-top:10px">Retraso (lag) = eventos publicados que el consumidor aún no procesó. Debe volver a 0 en segundos.</p></section>
+      </div>
+    </section>
+
+    <!-- ALERTAS -->
+    <section class="vista" id="v-alertas">
+      <section class="card"><h2>Reglas de alerta de Prometheus</h2>
+        <p class="muted" style="margin-bottom:10px">firing = disparada · pending = cumpliendo la condición, esperando el tiempo mínimo · inactive = todo bien.</p>
+        <div class="table-wrap"><table><thead><tr><th>Estado</th><th>Severidad</th><th>Regla</th><th>Proyecto</th><th>Qué significa</th><th>Desde</th></tr></thead><tbody id="tAlertas"></tbody></table></div>
+      </section>
+    </section>
+
+    <!-- PRUEBAS -->
+    <section class="vista" id="v-pruebas">
+      <div id="avisoPruebas"></div>
+      <div class="grid" id="baterias" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))"></div>
+      <section class="card" id="resultado" hidden>
+        <div class="fila"><h2 id="resTitulo">Resultado</h2><span id="resPill"></span></div>
+        <div class="muted" id="resMeta"></div>
+        <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th></th><th>Paso</th><th>Detalle</th><th>ms</th><th>Petición</th></tr></thead><tbody id="tPasos"></tbody></table></div>
+      </section>
+      <section class="card"><h2>Historial</h2>
+        <div class="table-wrap"><table><thead><tr><th>Inicio</th><th>Batería</th><th>Resultado</th><th>Pasos</th><th>Duración</th><th>Lanzada por</th><th></th></tr></thead><tbody id="tHistorial"></tbody></table></div>
+        <p class="muted" style="margin-top:8px" id="automaticas"></p>
+      </section>
+    </section>
+
+    <!-- DIAGNÓSTICO -->
+    <section class="vista" id="v-diagnostico">
+      <section class="card">
+        <div class="controles">
+          <select id="dComp"></select>
+          <select id="dLineas"><option value="50">50 líneas</option><option value="100" selected>100 líneas</option><option value="300">300 líneas</option></select>
+          <select id="dNivel"><option value="todos">Todo el log</option><option value="problemas">Solo errores y avisos</option></select>
+          <button class="accion" id="dVer" type="button">Ver</button>
+        </div>
+        <p class="muted" style="margin-top:8px">Logs censurados (tokens y contraseñas ocultos). Solo lectura: para corregir, commit en Git (Argo CD lo aplica).</p>
+      </section>
+      <div id="dSalida"></div>
+    </section>
+
+    <!-- RASTREAR -->
+    <section class="vista" id="v-rastrear">
+      <section class="card">
+        <h2>Rastrear una petición por su X-Request-Id</h2>
+        <p class="muted" style="margin-bottom:10px">El gateway asigna un id a cada petición y todos los servicios lo escriben en su log: aquí se ve su recorrido completo.</p>
+        <div class="controles">
+          <input id="rId" class="mono" size="44" placeholder="p. ej. 3f2a... o consola-..." />
+          <select id="rMin"><option value="15">últimos 15 min</option><option value="60" selected>última hora</option><option value="360">últimas 6 h</option></select>
+          <button class="accion" id="rBuscar" type="button">Buscar</button>
+        </div>
+      </section>
+      <section class="card" id="rSalida" hidden><div class="muted" id="rMeta"></div>
+        <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Hora</th><th>Servicio</th><th>Pod</th><th>Nivel</th><th>Mensaje</th></tr></thead><tbody id="tRastro"></tbody></table></div></section>
+    </section>
+  </main>
+  <footer>Banco ficticio con fines de aprendizaje · consola de SOLO LECTURA sobre el clúster</footer>
+
+  <script type="module">
+    // Login con Keycloak (OIDC + PKCE), igual que el resto del banco. La página
+    // no contiene datos: todo llega por /api/operaciones con el token, y la API
+    // vuelve a comprobar el rol admin-app (aquí solo se decide qué mostrar).
+    import Keycloak from "https://cdn.jsdelivr.net/npm/keycloak-js@26.1.4/+esm";
+    const kc = new Keycloak({ url: location.origin + "/auth", realm: "nubebank", clientId: "banca-web" });
+    await kc.init({ onLoad: "login-required", pkceMethod: "S256", checkLoginIframe: false });
+    const $ = (id) => document.getElementById(id);
+    $("salir").onclick = () => kc.logout({ redirectUri: location.href });
+    $("usuario").textContent = kc.tokenParsed.preferred_username;
+    if (!kc.hasRealmRole("admin-app")) {
+      const p = document.createElement("p"); p.className = "vacio";
+      p.textContent = "Tu usuario no tiene permiso para la consola de operación (requiere el rol admin-app).";
+      document.querySelector("main").replaceChildren(p); document.querySelector("nav").remove();
+      throw new Error("sin permiso");
+    }
+
+    // ---------- utilidades (todo con textContent: nada de HTML desde datos) ----------
+    const el = (tag, props = {}, ...hijos) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === "text") e.textContent = v; else if (k === "class") e.className = v;
+        else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+      }
+      e.append(...hijos.filter((h) => h != null)); return e;
+    };
+    const pill = (s, texto) => el("span", { class: `pill p-${s}`, text: texto ?? s });
+    const ICONO = { ok: "✅", aviso: "⚠️", fallo: "❌" };
+    const hora = (f) => f ? new Date(f).toLocaleString("es") : "—";
+    const hace = (f) => { if (!f) return "—"; const s = (Date.now() - new Date(f)) / 1000; return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
+    async function api(metodo, url) {
+      await kc.updateToken(30);
+      const r = await fetch("/api/operaciones" + url, { method: metodo, headers: { Authorization: "Bearer " + kc.token } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      return d;
+    }
+
+    // ---------- navegación ----------
+    let vista = "estado";
+    function ir(v) {
+      vista = v;
+      document.querySelectorAll("#menu button").forEach((b) => b.classList.toggle("activa", b.dataset.vista === v));
+      document.querySelectorAll(".vista").forEach((s) => s.classList.toggle("activa", s.id === "v-" + v));
+      if (v === "pruebas") cargarPruebas();
+      if (v === "estado" || v === "alertas") refrescar();
+    }
+    document.querySelectorAll("#menu button").forEach((b) => b.onclick = () => ir(b.dataset.vista));
+
+    // ---------- ESTADO + ALERTAS ----------
+    const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d) : "—";
+    async function refrescar() {
+      try {
+        const e = await api("GET", "/estado");
+        $("actualizado").textContent = "Actualizado " + new Date(e.generado).toLocaleTimeString("es");
+        $("kOk").textContent = e.resumen.ok; $("kDeg").textContent = e.resumen.degradados;
+        $("kCaidas").textContent = e.resumen.caidos; $("kAlertas").textContent = e.resumen.alertasActivas;
+        const grupos = [...new Set(e.componentes.map((c) => c.grupo))];
+        $("grupos").replaceChildren(...grupos.map((g) => el("div", {},
+          el("h3", { text: g }),
+          el("div", { class: "grid" }, ...e.componentes.filter((c) => c.grupo === g).map((c) => {
+            const m = c.metricas;
+            return el("div", { class: `card clic ${c.estado}`, title: "Ver diagnóstico", onclick: () => { $("dComp").value = c.id; ir("diagnostico"); verDiagnostico(); } },
+              el("div", { class: "fila" }, el("b", { text: c.nombre }), pill(c.estado)),
+              el("div", { class: "muted", text: `${c.ns} · ${c.detalle}` }),
+              c.nota ? el("div", { class: "muted", text: c.nota }) : null,
+              m ? el("div", { class: "metricas" },
+                el("span", {}, "req/s ", el("b", { text: fmt(m.rps, 2) })),
+                el("span", {}, "5xx ", el("b", { text: fmt(m.errores * 100) + " %" })),
+                el("span", {}, "p95 ", el("b", { text: m.p95ms == null ? "—" : fmt(m.p95ms, 0) + " ms" }))) : null);
+          })))));
+        $("tGitops").replaceChildren(...e.gitops.map((a) => el("tr", {},
+          el("td", { text: a.nombre }), el("td", {}, pill(a.sync)), el("td", {}, pill(a.salud)),
+          el("td", { class: "muted", text: (a.problemas || []).map((p) => `${p.tipo} ${p.nombre}: ${p.salud || p.sync}${p.mensaje ? " – " + p.mensaje : ""}`).join(" · ") || a.error || "" }))));
+        const lag = Object.entries(e.kafka).filter(([k]) => k !== "_error");
+        $("kafka").replaceChildren(...(e.kafka._error ? [el("span", { text: "Sin datos: " + e.kafka._error })] :
+          lag.length ? lag.map(([g, v]) => el("div", { class: "fila", style: "padding:4px 0" }, el("span", { class: "mono", text: g }), pill(v > 100 ? "aviso" : "ok", `${v} pendientes`))) : [el("span", { text: "Sin consumidores registrados" })]));
+        $("tAlertas").replaceChildren(...e.alertas.map((r) => el("tr", {},
+          el("td", {}, pill(r.estado)), el("td", {}, pill(r.severidad)), el("td", { class: "mono", text: r.nombre }),
+          el("td", { class: "muted", text: r.ns }), el("td", { text: r.resumen }),
+          el("td", { class: "muted", text: r.activas.length ? hace(r.activas[0].desde) : "" }))));
+      } catch (err) { $("actualizado").textContent = "Error: " + err.message; }
+    }
+    setInterval(() => { if (vista === "estado" || vista === "alertas") refrescar(); }, 10000);
+
+    // ---------- PRUEBAS ----------
+    let catalogo = [];
+    async function cargarPruebas() {
+      const [info, p] = await Promise.all([api("GET", "/info"), api("GET", "/pruebas")]);
+      catalogo = p.baterias;
+      $("avisoPruebas").replaceChildren(...(info.pruebasPreparadas ? [] : [el("div", { class: "aviso-caja", text: "El cliente sintético no está preparado: las pruebas con login y la de extremo a extremo fallarán. Ejecuta la fase «consola» del instalador." })]));
+      const ultima = (id) => p.historial.find((h) => h.bateria === id);
+      $("baterias").replaceChildren(...catalogo.map((b) => {
+        const u = ultima(b.id);
+        const boton = el("button", { class: "accion", type: "button", text: "Ejecutar" });
+        boton.onclick = () => ejecutar(b, boton);
+        return el("div", { class: `card ${u ? u.resultado : ""}` },
+          el("div", { class: "fila" }, el("b", { text: b.nombre }), u ? pill(u.resultado) : null),
+          el("p", { class: "muted", style: "margin:6px 0 12px", text: b.descripcion }),
+          el("div", { class: "fila" }, boton, el("span", { class: "muted", text: u ? `última: hace ${hace(u.inicio)} (${u.origen})` : "sin ejecutar" })));
+      }));
+      $("tHistorial").replaceChildren(...p.historial.map((h) => el("tr", {},
+        el("td", { text: hora(h.inicio) }), el("td", { text: h.nombre }), el("td", {}, pill(h.resultado)),
+        el("td", { class: "muted", text: `${h.resumen.ok} ok · ${h.resumen.avisos} avisos · ${h.resumen.fallos} fallos` }),
+        el("td", { class: "muted", text: (h.ms / 1000).toFixed(1) + " s" }), el("td", { text: h.usuario }),
+        el("td", {}, el("button", { class: "link", type: "button", text: "ver", onclick: async () => mostrarResultado(await api("GET", "/pruebas/ejecuciones/" + h.id)) })))));
+      const auto = Object.entries(p.automaticas || {});
+      $("automaticas").textContent = auto.length ? "Automáticas: " + auto.map(([b, m]) => `${b} cada ${m} min`).join(" · ") + " (si fallan, salta la alerta NubeBankPruebaSinteticaFallando)." : "Sin pruebas automáticas configuradas.";
+    }
+    async function ejecutar(b, boton) {
+      boton.disabled = true; boton.textContent = "Ejecutando…";
+      $("resultado").hidden = false; $("resTitulo").textContent = b.nombre + ": ejecutando…"; $("tPasos").replaceChildren(); $("resPill").replaceChildren(); $("resMeta").textContent = "";
+      try { mostrarResultado(await api("POST", "/pruebas/" + b.id)); }
+      catch (err) { $("resTitulo").textContent = b.nombre + ": no se pudo ejecutar"; $("resMeta").textContent = err.message; }
+      finally { boton.disabled = false; boton.textContent = "Ejecutar"; cargarPruebas(); }
+    }
+    function mostrarResultado(ej) {
+      $("resultado").hidden = false;
+      $("resTitulo").textContent = ej.nombre; $("resPill").replaceChildren(pill(ej.resultado));
+      $("resMeta").textContent = `${hora(ej.inicio)} · ${(ej.ms / 1000).toFixed(1)} s · lanzada por ${ej.usuario} · ${ej.resumen.ok} ok, ${ej.resumen.avisos} avisos, ${ej.resumen.fallos} fallos`;
+      $("tPasos").replaceChildren(...ej.pasos.map((p) => el("tr", {},
+        el("td", { text: ICONO[p.resultado] || "" }), el("td", { text: p.nombre }), el("td", { class: p.resultado === "ok" ? "muted" : "", text: p.detalle || "" }),
+        el("td", { class: "muted", text: String(p.ms) }),
+        el("td", {}, p.requestId ? el("button", { class: "link mono", type: "button", text: "rastrear", title: p.requestId, onclick: () => { $("rId").value = p.requestId; $("rMin").value = "15"; ir("rastrear"); buscar(); } }) : null))));
+      $("resultado").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    // ---------- DIAGNÓSTICO ----------
+    const COMPONENTES = (await api("GET", "/estado")).componentes;
+    $("dComp").replaceChildren(...COMPONENTES.map((c) => el("option", { value: c.id, text: `${c.grupo} · ${c.nombre}` })));
+    $("dVer").onclick = () => verDiagnostico();
+    async function verDiagnostico() {
+      $("dSalida").replaceChildren(el("div", { class: "card vacio", text: "Cargando…" }));
+      try {
+        const d = await api("GET", `/componentes/${$("dComp").value}/diagnostico?lineas=${$("dLineas").value}&nivel=${$("dNivel").value}`);
+        const logPre = (lineas) => el("pre", { class: "log" }, ...(lineas.length ? lineas.map((l) => el("div", { class: l.nivel, text: l.texto || l.msg })) : [el("div", { text: "(sin líneas)" })]));
+        $("dSalida").replaceChildren(
+          el("section", { class: "card" }, el("h2", { text: `${d.componente.nombre} (${d.componente.ns})` }),
+            el("div", { class: "table-wrap" }, el("table", {},
+              el("thead", {}, el("tr", {}, ...["Pod", "Fase", "Listo", "Reinicios", "Último reinicio", "Esperando", "Edad"].map((t) => el("th", { text: t })))),
+              el("tbody", {}, ...d.pods.map((p) => el("tr", {},
+                el("td", { class: "mono", text: p.nombre }), el("td", { text: p.fase }), el("td", {}, pill(p.listo ? "ok" : "fallo", p.listo ? "sí" : "no")),
+                el("td", { text: String(p.reinicios) }),
+                el("td", { class: "muted", text: p.ultimoReinicio ? `${p.ultimoReinicio.motivo} (código ${p.ultimoReinicio.codigo}) hace ${hace(p.ultimoReinicio.fecha)}` : "—" }),
+                el("td", { text: p.esperando || "—" }), el("td", { class: "muted", text: hace(p.creado) }))))))),
+          el("section", { class: "card" }, el("h2", { text: "Eventos de Kubernetes" }),
+            d.eventos.length ? el("div", { class: "table-wrap" }, el("table", {},
+              el("thead", {}, el("tr", {}, ...["Tipo", "Motivo", "Objeto", "Mensaje", "Veces", "Último"].map((t) => el("th", { text: t })))),
+              el("tbody", {}, ...d.eventos.map((e) => el("tr", {},
+                el("td", {}, pill(e.tipo === "Warning" ? "aviso" : "ok", e.tipo)), el("td", { text: e.motivo }), el("td", { class: "mono", text: e.objeto }),
+                el("td", { text: e.mensaje }), el("td", { text: String(e.veces) }), el("td", { class: "muted", text: hace(e.ultima) })))))) : el("p", { class: "muted", text: "Sin eventos recientes (Kubernetes los guarda ~1 h)." })),
+          ...d.pods.map((p) => el("section", { class: "card" },
+            el("h2", { class: "mono", text: `Log · ${p.nombre}` }), logPre(p.logs),
+            p.logsAnteriores ? el("div", {}, el("h3", { text: "Antes del último reinicio" }), logPre(p.logsAnteriores)) : null)));
+      } catch (err) { $("dSalida").replaceChildren(el("div", { class: "card fallo", text: "Error: " + err.message })); }
+    }
+
+    // ---------- RASTREAR ----------
+    $("rBuscar").onclick = () => buscar();
+    $("rId").addEventListener("keydown", (ev) => { if (ev.key === "Enter") buscar(); });
+    async function buscar() {
+      const id = $("rId").value.trim(); if (!id) return;
+      $("rSalida").hidden = false; $("rMeta").textContent = "Buscando en los logs de todos los servicios…"; $("tRastro").replaceChildren();
+      try {
+        const r = await api("GET", `/rastrear/${encodeURIComponent(id)}?minutos=${$("rMin").value}`);
+        $("rMeta").textContent = `${r.lineas.length} líneas en ${r.podsRevisados} pods (últimos ${r.minutos} min)` + (r.lineas.length ? "" : ". Si la petición es más antigua, amplía el rango; los logs de un pod reiniciado se pierden (usa el registro central).");
+        $("tRastro").replaceChildren(...r.lineas.map((l) => el("tr", {},
+          el("td", { class: "mono", text: l.ts ? new Date(l.ts).toLocaleTimeString("es", { hour12: false }) + "." + String(new Date(l.ts).getMilliseconds()).padStart(3, "0") : "—" }),
+          el("td", {}, el("b", { text: l.servicio })), el("td", { class: "mono muted", text: l.pod }), el("td", {}, pill(l.nivel === "error" ? "fallo" : l.nivel === "warn" ? "aviso" : "ok", l.nivel)),
+          el("td", { class: "mono", text: l.json ? Object.entries(l.json).filter(([k]) => !["ts", "nivel", "servicio", "pod", "requestId"].includes(k)).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ") : l.msg }))));
+      } catch (err) { $("rMeta").textContent = "Error: " + err.message; }
+    }
+
+    refrescar();
+  </script>
+</body>
+</html>

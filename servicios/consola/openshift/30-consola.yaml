@@ -1,0 +1,123 @@
+# =====================================================================
+#  Consola de operación: ServiceAccount, Deployment, Service y su RED
+# =====================================================================
+# Vive en nubebank-operacion, APARTE del banco y FUERA del mesh, a propósito:
+#   - Su ServiceAccount tiene permisos de LECTURA sobre los proyectos del banco
+#     (pods, logs, eventos, métricas). En nubebank-dev el equipo de desarrollo
+#     tiene "edit" y podría crear un pod con cualquier SA no protegida de ese
+#     proyecto, y con ella leer los logs de Keycloak... Aquí solo entran los
+#     administradores de la plataforma.
+#   - Prueba el banco como un CLIENTE: por la URL pública (Route + TLS), no por
+#     atajos internos. Si la Route o el router fallan, las pruebas lo ven.
+# Permisos (RBAC) en plataforma/operacion/10-consola-rbac.yaml (los aplica la
+# plataforma con instalar.sh, fase "consola": son de varios proyectos).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consola
+  namespace: nubebank-operacion
+  labels: { app.kubernetes.io/part-of: nubebank }
+# El ÚNICO pod de NubeBank (junto al disparador de CI) que monta token: lo
+# necesita para leer el API de Kubernetes y Thanos. Es de solo lectura.
+automountServiceAccountToken: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consola
+  namespace: nubebank-operacion
+  labels:
+    app.kubernetes.io/name: consola
+    app.kubernetes.io/component: operacion
+    app.kubernetes.io/part-of: nubebank
+    app.openshift.io/runtime: nodejs
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"consola:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"consola\")].image"}]'
+spec:
+  # 1 réplica: el historial de pruebas vive en memoria y las pruebas automáticas
+  # no deben correr dos veces. (Para más réplicas: historial en BD + elección de líder.)
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: consola }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: consola
+        app.kubernetes.io/component: operacion
+        app.kubernetes.io/part-of: nubebank
+    spec:
+      serviceAccountName: consola
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: consola
+          image: image-registry.openshift-image-registry.svc:5000/nubebank-operacion/consola:latest
+          ports: [{ containerPort: 8080, name: http }, { containerPort: 9464, name: metricas }]
+          envFrom:
+            - configMapRef: { name: nubebank-entorno }                    # URL_PUBLICA, OIDC_ISSUER de ESTE clúster
+            - configMapRef: { name: consola-sintetico, optional: true }   # cliente y cuentas sintéticas (instalar.sh, fase consola)
+          env:
+            - name: SINTETICO_PASSWORD
+              valueFrom: { secretKeyRef: { name: consola-sintetico, key: PASS_SINTETICO, optional: true } }
+            # Monitoreo sintético: batería:minutos. Si una falla, alerta NubeBankPruebaSinteticaFallando.
+            - { name: PRUEBAS_AUTOMATICAS, value: "salud:5,plataforma:10,seguridad:15,e2e:30" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          livenessProbe:
+            httpGet: { path: /salud/vivo, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /salud/listo, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { cpu: 300m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: consola
+  namespace: nubebank-operacion
+  labels: { app.kubernetes.io/name: consola, app.kubernetes.io/part-of: nubebank }
+spec:
+  selector: { app.kubernetes.io/name: consola }
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: metricas, port: 9464, targetPort: metricas }]
+---
+# ---------- Red (entrada) ----------
+# Denegar todo por defecto en el proyecto...
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo-por-defecto
+  namespace: nubebank-operacion
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# ...y abrir solo: el gateway del banco (la web /operaciones/) y Prometheus (métricas).
+# Sin Route propia: se entra por el mismo nombre y el mismo gateway que el banco.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-a-consola
+  namespace: nubebank-operacion
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: consola }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: nubebank-dev } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: gateway } }
+      ports: [{ port: 8080, protocol: TCP }]   # la consola no está en el mesh: llega en claro
+    - from:
+        - namespaceSelector: { matchLabels: { network.openshift.io/policy-group: monitoring } }
+      ports: [{ port: 9464, protocol: TCP }]
+# (Salida: sin restringir todavía. Lo correcto sería permitir solo DNS, el API de
+#  Kubernetes, Thanos y la Route del banco; en OVN el API y el router están en la red
+#  del nodo y no se pueden elegir por selector de forma portable -> pendiente:
+#  EgressFirewall / AdminNetworkPolicy. Ver servicios/consola/README.md.)

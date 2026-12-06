@@ -103,6 +103,15 @@ o (c) un ajuste de umbral que **nombra** cada excepción. Todo lo demás se arre
     (secreto) y no envía PKCE. PKCE es para clientes **públicos** (la web del banco sí lo usa,
     `realm-nubebank.json`). Corregido en Git y en el Keycloak vivo (`kcadm.sh` dentro del pod:
     `--import-realm` no reimporta un realm que ya existe).
+11. **Una puerta por tipo de usuario.** El login del personal (realm `operaciones`) estaba
+    publicado en el dominio de los CLIENTES (`api-nubebank-dev…/auth`): la consola de
+    OpenShift "llevaba a la web del banco". Ahora tiene nombre propio, `sso.<dominio>`, con
+    dos Routes que solo exponen `/auth/realms/operaciones` y `/auth/resources` (ni admin,
+    ni el realm de clientes, ni `master`: 503), y el gateway del banco ya no sirve ese
+    realm. El realm de clientes no cambia (mismo emisor: los servicios no se tocan).
+    El emisor del realm lo fija su atributo `frontendUrl`. Trampa de CRC en Windows: no
+    hay DNS comodín; CRC añade al fichero `hosts` las Routes con `spec.host`, no las que
+    usan `subdomain` (portables): hay que añadir `127.0.0.1 sso.apps-crc.testing` a mano.
 
 ## Confiar en la CA del banco desde Windows (quitar el "No es seguro")
 

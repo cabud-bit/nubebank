@@ -17,6 +17,8 @@
 #     Grupo en Keycloak     -> En OpenShift              -> En Argo CD
 #     plataforma-admins     -> cluster-admin             -> role:admin
 #     plataforma-lectura    -> cluster-reader            -> (nada)
+#     desarrolladores       -> edit en nubebank-dev      -> (nada)
+#                              (RoleBinding en plataforma/07-acceso-desarrolladores.yaml, vía Argo)
 #
 # kubeadmin NO pasa por aquí: es la cuenta de EMERGENCIA (rotura de cristal). En
 # producción se elimina tras comprobar que el login corporativo funciona:

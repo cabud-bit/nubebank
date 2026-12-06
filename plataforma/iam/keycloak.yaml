@@ -8,9 +8,14 @@
 # - Keycloak emite tokens JWT firmados; cada servicio verifica la firma
 #   con las claves públicas de Keycloak (JWKS) sin tener que llamarlo
 #   en cada petición.
-# - Se publica a través del gateway en https://api-nubebank-dev.<dominio del clúster>/auth
-#   (mismo dominio que la app: sin CORS y un solo certificado).
-#   La consola de administración NO se publica: solo por port-forward.
+# - Dos puertas, una por tipo de usuario (2026-12-04):
+#     CLIENTES (realm nubebank)  -> por el gateway del banco:
+#        https://api-nubebank-dev.<dominio>/auth  (mismo dominio que la app: sin CORS)
+#     PERSONAL (realm operaciones, login de OpenShift con MFA) -> nombre PROPIO:
+#        https://sso.<dominio>/auth   (Routes de abajo; el gateway del banco lo rechaza)
+#   Mezclar el login del personal con el dominio de los clientes confunde (¿por qué
+#   la consola de OpenShift me lleva a la web del banco?) y facilita el phishing.
+#   La consola de administración NO se publica en ningún nombre: solo por port-forward.
 #
 # Requiere (contraseñas y secretos generados al instalar, nunca en Git):
 #   Secret keycloak-admin           -> username, password
@@ -136,3 +141,39 @@ spec:
     app.kubernetes.io/name: keycloak
   ports:
     - { name: http, port: 8080, targetPort: http }
+---
+# Puerta del PERSONAL: sso.<dominio del clúster>. "subdomain" (y no "host") para que
+# el mismo YAML sirva en cualquier clúster. Solo dos caminos, nada más de Keycloak:
+#   /auth/realms/operaciones  -> login, tokens, cuenta del usuario (TOTP)
+#   /auth/resources           -> estilos y scripts de la pantalla de login
+# Ni /auth/admin ni el realm de los clientes existen en este nombre (404 del router).
+# TLS en el borde con el certificado del clúster (CA del banco, *.<dominio>).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sso-operaciones
+  namespace: nubebank-iam
+  labels: { app.kubernetes.io/name: keycloak, app.kubernetes.io/part-of: nubebank }
+  annotations:
+    # Freno a la fuerza bruta en el borde (además del bruteForce del realm).
+    haproxy.router.openshift.io/rate-limit-connections: "true"
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: "30"
+spec:
+  subdomain: sso
+  path: /auth/realms/operaciones
+  to: { kind: Service, name: keycloak }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sso-recursos
+  namespace: nubebank-iam
+  labels: { app.kubernetes.io/name: keycloak, app.kubernetes.io/part-of: nubebank }
+spec:
+  subdomain: sso
+  path: /auth/resources
+  to: { kind: Service, name: keycloak }
+  port: { targetPort: http }
+  tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect }

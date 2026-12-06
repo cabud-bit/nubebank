@@ -132,8 +132,13 @@ fase_entorno() {
   # cliente "openshift" del realm operaciones).
   oc create configmap nubebank-entorno -n nubebank-iam --dry-run=client -o yaml \
     --from-literal=URL_PUBLICA="$url" \
-    --from-literal=URL_OAUTH="https://oauth-openshift.${dominio}" \
+    --from-literal=URL_OAUTH="https://oauth-openshift.${dominio}"     --from-literal=URL_SSO="https://sso.${dominio}" \
     --from-literal=KC_HOSTNAME="$url/auth" | oc apply -f - >/dev/null
+  # Consola de operación: prueba el banco por su URL pública y valida los tokens.
+  asegurar_ns nubebank-operacion
+  oc create configmap nubebank-entorno -n nubebank-operacion --dry-run=client -o yaml \
+    --from-literal=URL_PUBLICA="$url" \
+    --from-literal=OIDC_ISSUER="$url/auth/realms/nubebank" | oc apply -f - >/dev/null
   # El disparador de CI (nubebank-ci) solo necesita saber qué repositorio vigilar.
   oc create configmap nubebank-entorno -n nubebank-ci --dry-run=client -o yaml     --from-literal=REPO_GIT="$git" --from-literal=REPO_GITHUB="$gh" | oc apply -f - >/dev/null
   ok "dominio $dominio -> $url"
@@ -249,6 +254,26 @@ cargar_secretos() { # token
   else
     ok "secreto dev/keycloak/operaciones (ya existía)"
   fi
+  # Desarrollador de ejemplo (grupo desarrolladores -> edit en nubebank-dev).
+  if ! vexec "$t" "vault kv get -mount=nubebank dev/keycloak/desarrollador >/dev/null 2>&1" </dev/null 2>/dev/null; then
+    local pd; pd="$(aleatoria 20)A1"
+    secreto "$t" dev/keycloak/desarrollador "{\"PASS_DESARROLLADOR\":\"$pd\"}"
+    umask 077
+    printf '{\n  "usuario": "dev.lucas",\n  "password_inicial": "%s",\n  "nota": "Login de OpenShift (proveedor keycloak), grupo desarrolladores (edit en nubebank-dev). Contraseña TEMPORAL: al primer acceso pide cambiarla y configurar TOTP (MFA)."\n}\n' "$pd" > "$SECRETOS/desarrollador.json"
+  else
+    ok "secreto dev/keycloak/desarrollador (ya existía)"
+  fi
+  # Consola de operación: administrador de la aplicación (realm nubebank, con
+  # TOTP) y cliente sintético de las pruebas E2E (lo lee también la consola).
+  if ! vexec "$t" "vault kv get -mount=nubebank dev/keycloak/admin-app >/dev/null 2>&1" </dev/null 2>/dev/null; then
+    local pp; pp="$(aleatoria 20)A1"
+    secreto "$t" dev/keycloak/admin-app "{\"PASS_ADMIN_APP\":\"$pp\"}"
+    umask 077
+    printf '{\n  "usuario": "admin.app",\n  "password_inicial": "%s",\n  "nota": "Consola de operación (<URL del banco>/operaciones/), realm nubebank, rol admin-app. Contraseña TEMPORAL: al primer acceso pide cambiarla y configurar TOTP (MFA)."\n}\n' "$pp" > "$SECRETOS/admin-app.json"
+  else
+    ok "secreto dev/keycloak/admin-app (ya existía)"
+  fi
+  secreto "$t" dev/keycloak/sintetico "{\"PASS_SINTETICO\":\"$(aleatoria 24)\"}"
 }
 
 # Con el token raíz recién creado: configurar, crear operador/emergencia, cargar
@@ -446,9 +471,11 @@ fase_proyecto() {
   log "Proyectos"
   aplicar plataforma/01-proyecto-dev.yaml
   aplicar plataforma/cicd/01-proyecto-ci.yaml     # donde se construye (separado del banco)
-  # iam y eventos los rellena Argo CD, que necesita la etiqueta managed-by ANTES.
+  # iam, eventos y operacion los rellena Argo CD, que necesita la etiqueta managed-by ANTES.
+  # (operacion = consola de operación; fuera del mesh a propósito: prueba el banco
+  #  desde FUERA, por la Route pública, como un cliente más.)
   local ns
-  for ns in nubebank-iam nubebank-eventos; do
+  for ns in nubebank-iam nubebank-eventos nubebank-operacion; do
     asegurar_ns "$ns"
     oc label ns "$ns" banco=nubebank entorno=dev argocd.argoproj.io/managed-by=openshift-gitops --overwrite >/dev/null
     ok "$ns"
@@ -475,7 +502,8 @@ fase_vault() {
   log "SecretStores (External Secrets -> Vault)"
   aplicar plataforma/seguridad/30-secretstore-nubebank-dev.yaml \
           plataforma/seguridad/31-secretstore-nubebank-iam.yaml \
-          plataforma/seguridad/32-secretstore-nubebank-eventos.yaml
+          plataforma/seguridad/32-secretstore-nubebank-eventos.yaml \
+          plataforma/seguridad/33-secretstore-nubebank-operacion.yaml
   # Que los ExternalSecrets lean YA (no al siguiente intervalo de refresco).
   local ns
   for ns in nubebank-dev nubebank-iam nubebank-eventos; do
@@ -493,7 +521,7 @@ fase_admision() {
 }
 
 # ---------------------------------------------------------------------
-# Fase "imagenes": primera construcción de los 5 servicios
+# Fase "imagenes": primera construcción de los servicios (y de la consola)
 # ---------------------------------------------------------------------
 # El disparador de CI solo construye lo que CAMBIA (la primera vez marca la línea
 # base y no construye nada). En un clúster nuevo no hay imágenes: se encolan aquí
@@ -502,8 +530,10 @@ fase_imagenes() {
   log "Primeras imágenes"
   esperar "Pipeline nubebank-ci (Argo CD)" 900 oc get pipeline nubebank-ci -n nubebank-ci
   local s repo; repo=$(entorno REPO_GIT)
-  for s in clientes cuentas transferencias auditoria notificaciones asistente; do
-    if oc get istag "$s:latest" -n nubebank-dev >/dev/null 2>&1; then
+  local dst
+  for s in clientes cuentas transferencias auditoria notificaciones asistente consola; do
+    dst=nubebank-dev; [ "$s" != consola ] || dst=nubebank-operacion
+    if oc get istag "$s:latest" -n "$dst" >/dev/null 2>&1; then
       ok "$s (imagen ya construida)"; continue
     fi
     if oc get pipelinerun -n nubebank-ci -l "nubebank.io/servicio=$s" \
@@ -525,6 +555,7 @@ spec:
     - { name: servicio, value: $s }
     - { name: revision, value: main }
     - { name: repositorio, value: "$repo" }
+    - { name: destino, value: $dst }
   workspaces:
     - { name: fuente, emptyDir: {} }
 PR
@@ -610,7 +641,16 @@ fase_cumplimiento() {
 fase_oauth() {
   log "Login de OpenShift con Keycloak"
   local url t d
-  url="$(entorno URL_PUBLICA)/auth"; [ "$url" != /auth ] || falla "falta la fase entorno"
+  # Puerta PROPIA del personal (Routes sso-* de plataforma/iam/keycloak.yaml), no la
+  # del banco. Se lee el nombre que asignó el router (subdomain "sso" es una petición).
+  esperar "Route sso-operaciones (Argo CD)" 600 sh -c '[ -n "$(oc get route sso-operaciones -n nubebank-iam -o jsonpath="{.status.ingress[0].host}")" ]'
+  url="https://$(oc get route sso-operaciones -n nubebank-iam -o jsonpath='{.status.ingress[0].host}')/auth"
+  # CRC en Windows/macOS no tiene DNS comodín: cada nombre va en el fichero hosts, y
+  # CRC solo añade los de Routes con spec.host (esta usa subdomain, por portabilidad).
+  local h=${url#https://} rc=0; h=${h%%/*}
+  curl -sk -o /dev/null --max-time 10 "https://$h/" 2>/dev/null || rc=$?
+  [ "$rc" -ne 6 ] || falla \
+    "este equipo no resuelve $h. En CRC: añadir '127.0.0.1 $h' al fichero hosts (como administrador) y repetir"
   esperar "realm operaciones publicado" 600 curl -sfk "$url/realms/operaciones/.well-known/openid-configuration"
   # Secreto del cliente OIDC: de Vault a openshift-config. (No hay SecretStore en
   # openshift-config: el operador de Vault no puede crear políticas nuevas sin el
@@ -707,7 +747,107 @@ fase_rhacs() {
   ok "Consola: https://$(oc get route central -n stackrox -o jsonpath='{.spec.host}') (usuario admin)"
 }
 
-FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento rhacs oauth auditoria)
+# ---------------------------------------------------------------------
+# Fase "consola": consola de operación (/operaciones/)
+# ---------------------------------------------------------------------
+# 1. Permisos de LECTURA de la consola sobre los proyectos del banco.
+# 2. Keycloak (realm nubebank): rol admin-app, usuario admin.app y cliente
+#    sintético. En un clúster nuevo ya vienen en el realm importado; en uno que
+#    ya existía (Keycloak no reimporta) se crean aquí. Idempotente.
+# 3. Datos del cliente sintético: ficha, dos cuentas y fondos iniciales, creados
+#    POR LA API como lo haría un ejecutivo (eva.ejecutiva), y su número de
+#    cliente en Keycloak. Resultado: ConfigMap consola-sintetico (de ESTE clúster).
+fase_consola() {
+  log "Consola de operación"
+  aplicar plataforma/operacion/10-consola-rbac.yaml
+  local url t pa ps pe tok cli cuentas n
+  url=$(entorno URL_PUBLICA); [ -n "$url" ] || falla "falta la fase entorno"
+  t=$(token_operador)
+  pa=$(vexec "$t" "vault kv get -mount=nubebank -field=PASS_ADMIN_APP dev/keycloak/admin-app" </dev/null 2>/dev/null)
+  ps=$(vexec "$t" "vault kv get -mount=nubebank -field=PASS_SINTETICO dev/keycloak/sintetico" </dev/null 2>/dev/null)
+  pe=$(vexec "$t" "vault kv get -mount=nubebank -field=PASS_EVA dev/keycloak/usuarios-prueba" </dev/null 2>/dev/null)
+  [ -n "$pa" ] && [ -n "$ps" ] && [ -n "$pe" ] || falla "faltan secretos en Vault (fase vault)"
+  esperar "Keycloak listo" 900 oc rollout status deploy/keycloak -n nubebank-iam --timeout=10s
+
+  # --- 2. Keycloak: rol y usuarios (contraseñas por stdin, no en la línea de oc) ---
+  printf '%s\n%s\n' "$pa" "$ps" | oc exec -i -n nubebank-iam deploy/keycloak -- sh -c '
+    read -r PA; read -r PS
+    K=/opt/keycloak/bin/kcadm.sh; C=/tmp/kcadm-$$.config; trap "rm -f $C" EXIT
+    $K config credentials --config $C --server http://localhost:8080/auth --realm master \
+      --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1 || exit 1
+    $K get roles/admin-app --config $C -r nubebank >/dev/null 2>&1 || {
+      $K create roles --config $C -r nubebank -s name=admin-app \
+        -s "description=Administrador de la aplicación: consola de operación (/operaciones/), monitoreo y pruebas. No ve datos de clientes" && echo "rol admin-app creado"; }
+    usuario() { $K get users --config $C -r nubebank -q username=$1 -q exact=true --fields id --format csv --noquotes; }
+    # Crea el usuario si falta y, si no tiene contraseña, se la pone (repara intentos a medias).
+    asegurar() { # usuario rol contraseña temporal(true|false) atributos-extra...
+      local u=$1 rol=$2 pw=$3 temp=$4; shift 4
+      U=$(usuario "$u")
+      if [ -z "$U" ]; then
+        U=$($K create users --config $C -r nubebank -s username="$u" -s enabled=true -s emailVerified=true "$@" -i)
+        $K add-roles --config $C -r nubebank --uusername "$u" --rolename "$rol" && echo "usuario $u creado"
+      fi
+      if ! $K get users/$U/credentials --config $C -r nubebank | grep -q "\"type\" : \"password\""; then
+        if [ "$temp" = true ]; then $K set-password --config $C -r nubebank --userid "$U" --new-password "$pw" --temporary
+        else $K set-password --config $C -r nubebank --userid "$U" --new-password "$pw"; fi
+        echo "contraseña inicial de $u puesta"
+      fi
+    }
+    asegurar admin.app admin-app "$PA" true -s email=admin.app@nubebank.ejemplo.test \
+      -s firstName=Administración -s lastName=Aplicación -s "requiredActions=[\"CONFIGURE_TOTP\",\"UPDATE_PASSWORD\"]"
+    asegurar sintetico.e2e cliente "$PS" false -s email=sintetico.e2e@nubebank.ejemplo.test -s firstName=Cliente -s lastName=Sintético' \
+    || falla "no pude preparar los usuarios en Keycloak"
+  ok "Keycloak: rol admin-app, admin.app y sintetico.e2e"
+
+  # --- 3. Datos sintéticos (si ya están, no se toca nada) ---
+  if oc get cm consola-sintetico -n nubebank-operacion >/dev/null 2>&1; then
+    ok "cliente sintético (ya preparado: ConfigMap consola-sintetico)"; return 0
+  fi
+  esperar "API del banco respondiendo" 1800 sh -c "[ \"\$(curl -sk -o /dev/null -w '%{http_code}' $url/api/clientes)\" = 401 ]"
+  tok=$(curl -sk "$url/auth/realms/nubebank/protocol/openid-connect/token" --data-urlencode grant_type=password \
+    --data-urlencode client_id=pruebas-cli --data-urlencode username=eva.ejecutiva --data-urlencode "password=$pe" \
+    | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+  [ -n "$tok" ] || falla "no pude obtener el token de eva.ejecutiva"
+  local H="Authorization: Bearer $tok" J="Content-Type: application/json"
+  # Ficha del cliente (si quedó de un intento anterior, se reutiliza).
+  cli=$(curl -sk -H "$H" "$url/api/clientes?q=sintetico.e2e" | grep -o '"numeroCliente":"CLI-[0-9A-F]*"' | head -1 | cut -d'"' -f4 || true)
+  if [ -z "$cli" ]; then
+    cli=$(curl -sk -H "$H" -H "$J" "$url/api/clientes" -d '{"nombre":"Cliente","apellido":"Sintético (pruebas de la consola)","tipoDocumento":"PASAPORTE","numeroDocumento":"SINTETICO-E2E","email":"sintetico.e2e@nubebank.ejemplo.test"}' \
+      | grep -o '"numeroCliente":"CLI-[0-9A-F]*"' | cut -d'"' -f4 || true)
+  fi
+  [ -n "$cli" ] || falla "no pude crear la ficha del cliente sintético"
+  ok "ficha $cli"
+  # Dos cuentas (A y B).
+  cuentas=$(curl -sk -H "$H" "$url/api/cuentas?clienteId=$cli" | grep -o '"numeroCuenta":"NB[0-9]*"' | cut -d'"' -f4 | sort || true)
+  n=$(wc -w <<<"$cuentas")
+  while [ "$n" -lt 2 ]; do
+    curl -sk -o /dev/null -H "$H" -H "$J" "$url/api/cuentas" -d "{\"clienteId\":\"$cli\",\"tipo\":\"VISTA\",\"moneda\":\"CLP\"}"
+    cuentas=$(curl -sk -H "$H" "$url/api/cuentas?clienteId=$cli" | grep -o '"numeroCuenta":"NB[0-9]*"' | cut -d'"' -f4 | sort || true)
+    n=$((n + 1))
+  done
+  set -- $cuentas; [ -n "${1:-}" ] && [ -n "${2:-}" ] || falla "no pude abrir las cuentas sintéticas"
+  # Fondos iniciales en A (clave fija: repetir la fase no deposita dos veces).
+  curl -sk -o /dev/null -w '' -H "$H" -H "$J" -H "Idempotency-Key: sintetico-fondeo-inicial" \
+    "$url/api/cuentas/$1/depositos" -d '{"monto":"100000","descripcion":"Fondos iniciales de la cuenta sintética (pruebas de la consola)"}'
+  ok "cuentas $1 (con fondos) y $2"
+  # Número de cliente en Keycloak (va en el token: así el cliente ve SUS cuentas).
+  oc exec -i -n nubebank-iam deploy/keycloak -- sh -c '
+    K=/opt/keycloak/bin/kcadm.sh; C=/tmp/kcadm-$$.config; trap "rm -f $C" EXIT
+    $K config credentials --config $C --server http://localhost:8080/auth --realm master \
+      --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1 || exit 1
+    U=$($K get users --config $C -r nubebank -q username=sintetico.e2e -q exact=true --fields id --format csv --noquotes)
+    $K update users/$U --config $C -r nubebank -s "attributes.numeroCliente=[\"'"$cli"'\"]"' </dev/null \
+    || falla "no pude poner numeroCliente al usuario sintetico.e2e"
+  oc create configmap consola-sintetico -n nubebank-operacion --dry-run=client -o yaml \
+    --from-literal=SINTETICO_CLIENTE="$cli" --from-literal=SINTETICO_CUENTA_A="$1" --from-literal=SINTETICO_CUENTA_B="$2" \
+    | oc apply -f - >/dev/null
+  ok "ConfigMap consola-sintetico"
+  # La consola lee el ConfigMap al arrancar (borrar el pod, no tocar el Deployment: es de Argo).
+  oc delete pod -n nubebank-operacion -l app.kubernetes.io/name=consola --ignore-not-found >/dev/null
+  ok "Entrar: $url/operaciones/ (usuario admin.app; contraseña inicial en \$SECRETOS/admin-app.json)"
+}
+
+FASES_TODAS=(entorno operadores cluster permisos_argo proyecto aplicaciones vault firmas admision imagenes kasten cumplimiento rhacs oauth auditoria consola)
 
 main() {
   oc whoami >/dev/null 2>&1 || falla "no hay sesión de oc (KUBECONFIG / oc login)"

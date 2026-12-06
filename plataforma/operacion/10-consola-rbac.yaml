@@ -1,0 +1,118 @@
+# =====================================================================
+#  Permisos de la CONSOLA DE OPERACIÓN (ServiceAccount nubebank-operacion/consola)
+# =====================================================================
+# SOLO LECTURA y solo en los proyectos del banco. Lo que NO tiene, a propósito:
+#   - secrets (ni get ni list): ver el estado no exige ver contraseñas
+#   - pods/exec, pods/attach, pods/portforward: no entra en ningún pod
+#   - ningún verbo de escritura: no reinicia, no escala, no borra. Arreglar
+#     algo es un commit en Git (Argo CD lo aplica) o un administrador con oc.
+#
+# "get pods" en un proyecto es además lo que exige Thanos (puerto tenancy) para
+# devolver sus métricas: la consola solo ve las métricas de lo que ya puede ver.
+#
+# De la plataforma (varios proyectos + un ClusterRole): lo aplica instalar.sh,
+# fase "consola". No va en Argo CD (que no crea objetos de ámbito clúster).
+#   oc apply -f plataforma/operacion/10-consola-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nubebank-consola-lectura
+  labels: { app.kubernetes.io/part-of: nubebank }
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, services, endpoints, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list]
+  - apiGroups: [security.istio.io]
+    resources: [peerauthentications, authorizationpolicies]
+    verbs: [get, list]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]                   # estado de sincronización, NO el contenido
+    verbs: [get, list]
+  - apiGroups: [kafka.strimzi.io]
+    resources: [kafkas, kafkatopics, kafkausers]
+    verbs: [get, list]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules]                   # Thanos (tenancy-rules) exige poder leerlas
+    verbs: [get, list]
+---
+# Argo CD: solo leer el estado de las Applications (Synced / Healthy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nubebank-consola-lectura-gitops
+  namespace: openshift-gitops
+  labels: { app.kubernetes.io/part-of: nubebank }
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: openshift-gitops
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: nubebank-consola-lectura-gitops }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: nubebank-dev
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nubebank-consola-lectura }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: nubebank-iam
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nubebank-consola-lectura }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: nubebank-eventos
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nubebank-consola-lectura }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: nubebank-vault
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nubebank-consola-lectura }
+---
+# Su propio proyecto (sus ExternalSecrets, sus reglas de alerta, su NetworkPolicy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nubebank-consola-lectura
+  namespace: nubebank-operacion
+  labels: { app.kubernetes.io/part-of: nubebank }
+subjects: [{ kind: ServiceAccount, name: consola, namespace: nubebank-operacion }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nubebank-consola-lectura }

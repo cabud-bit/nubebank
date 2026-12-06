@@ -13,7 +13,7 @@
 #      ver el historial y volver a una versión anterior).
 #   3. Auth Kubernetes: un pod demuestra quién es con el token de su
 #      ServiceAccount; no hay contraseñas para entrar a Vault.
-#   4. Mínimo privilegio: un rol por proyecto (dev, iam, eventos), cada uno
+#   4. Mínimo privilegio: un rol por proyecto (dev, iam, eventos, operacion), cada uno
 #      solo LEE sus rutas y solo lo usa la ServiceAccount "lector-vault" de ese proyecto.
 set -eu
 VAULT_TOKEN=$(tr -d '\r\n')       # token (operador o raíz) por stdin: no queda en argumentos
@@ -51,10 +51,16 @@ POL
 vault policy write nubebank-eventos-lectura - <<'POL'
 path "nubebank/data/dev/kafka/*"      { capabilities = ["read"] }
 POL
+#      nubebank-operacion -> SOLO la contraseña del cliente sintético (consola
+#                            de operación, pruebas extremo a extremo). Una ruta
+#                            exacta, sin comodín: no ve nada más de Keycloak.
+vault policy write nubebank-operacion-lectura - <<'POL'
+path "nubebank/data/dev/keycloak/sintetico" { capabilities = ["read"] }
+POL
 
 # Un rol por proyecto: solo la ServiceAccount "lector-vault" de ESE proyecto,
 # con tokens de 15 min y audience "vault".
-for p in dev iam eventos; do
+for p in dev iam eventos operacion; do
   vault write auth/kubernetes/role/nubebank-$p \
     bound_service_account_names=lector-vault \
     bound_service_account_namespaces=nubebank-$p \
@@ -84,6 +90,7 @@ path "nubebank/*"                       { capabilities = ["create", "read", "upd
 path "sys/policies/acl/nubebank-dev-lectura"     { capabilities = ["create", "read", "update"] }
 path "sys/policies/acl/nubebank-iam-lectura"     { capabilities = ["create", "read", "update"] }
 path "sys/policies/acl/nubebank-eventos-lectura" { capabilities = ["create", "read", "update"] }
+path "sys/policies/acl/nubebank-operacion-lectura" { capabilities = ["create", "read", "update"] }
 path "sys/policies/acl"                          { capabilities = ["list"] }
 
 # --- Roles de Kubernetes: solo pueden recibir las políticas de LECTURA
@@ -91,7 +98,7 @@ path "sys/policies/acl"                          { capabilities = ["list"] }
 path "auth/kubernetes/role/*" {
   capabilities = ["create", "read", "update", "list"]
   allowed_parameters = {
-    "token_policies" = ["nubebank-dev-lectura", "nubebank-iam-lectura", "nubebank-eventos-lectura"]
+    "token_policies" = ["nubebank-dev-lectura", "nubebank-iam-lectura", "nubebank-eventos-lectura", "nubebank-operacion-lectura"]
     "*" = []
   }
 }

@@ -60,7 +60,10 @@ data:
     const REPO_GIT = process.env.REPO_GIT;                 // URL https para clonar
     if (!REPO || !REPO_GIT) throw new Error("Faltan REPO_GITHUB / REPO_GIT (ConfigMap nubebank-entorno)");
     const RAMA = process.env.RAMA || "main";
-    const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones", "asistente"];
+    const SERVICIOS = ["clientes", "cuentas", "transferencias", "auditoria", "notificaciones", "asistente", "consola"];
+    // Proyecto donde se EJECUTA cada servicio (por defecto el del banco). La consola de
+    // operación vive aparte (nubebank-operacion): mira el banco desde fuera.
+    const DESTINO = { consola: "nubebank-operacion" };
     const NS = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/namespace", "utf8");
     const TOKEN = fs.readFileSync("/var/run/secrets/kubernetes.io/serviceaccount/token", "utf8");
     const K8S = "https://kubernetes.default.svc";
@@ -148,7 +151,8 @@ data:
             status: "PipelineRunPending",       // a la cola: lo arranca avanzarCola()
             pipelineRef: { name: "nubebank-ci" },
             taskRunTemplate: { serviceAccountName: "ci-nubebank" },
-            params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }, { name: "repositorio", value: REPO_GIT }],
+            params: [{ name: "servicio", value: servicio }, { name: "revision", value: ultimo }, { name: "repositorio", value: REPO_GIT },
+                       { name: "destino", value: DESTINO[servicio] || "nubebank-dev" }],
             workspaces: [{ name: "fuente", emptyDir: {} }],
           },
         });

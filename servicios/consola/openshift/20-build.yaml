@@ -1,0 +1,50 @@
+# Imagen de la consola de operación (S2I Node.js 22, fuente binaria).
+# Se construye en nubebank-ci (pipeline) y se PROMUEVE ya firmada a
+# nubebank-operacion (parámetro "destino" del pipeline), no a nubebank-dev.
+# Nunca "oc start-build" a mano: la imagen saldría sin firma y el nodo la rechaza.
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: consola
+  namespace: nubebank-ci
+  labels:
+    app.kubernetes.io/name: consola
+    app.kubernetes.io/part-of: nubebank
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: consola
+  namespace: nubebank-ci
+  labels:
+    app.kubernetes.io/name: consola
+    app.kubernetes.io/part-of: nubebank
+spec:
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  source:
+    type: Binary
+  strategy:
+    type: Source
+    sourceStrategy:
+      from:
+        kind: ImageStreamTag
+        namespace: openshift
+        name: nodejs:22-ubi9
+  output:
+    to:
+      kind: ImageStreamTag
+      name: consola:latest
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+---
+# Catálogo de la imagen donde se EJECUTA (lo rellena el pipeline con oc tag).
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: consola
+  namespace: nubebank-operacion
+  labels:
+    app.kubernetes.io/name: consola
+    app.kubernetes.io/part-of: nubebank

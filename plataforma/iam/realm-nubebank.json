@@ -16,7 +16,8 @@
     "realm": [
       { "name": "cliente", "description": "Cliente de NubeBank: ve y opera solo sus propias cuentas" },
       { "name": "ejecutivo", "description": "Ejecutivo del banco: back-office de clientes y cuentas" },
-      { "name": "servicio", "description": "Identidad de un microservicio (llamadas servicio a servicio)" }
+      { "name": "servicio", "description": "Identidad de un microservicio (llamadas servicio a servicio)" },
+      { "name": "admin-app", "description": "Administrador de la aplicación: consola de operación (/operaciones/), monitoreo y pruebas. No ve datos de clientes" }
     ]
   },
   "clients": [
@@ -142,6 +143,27 @@
       "lastName": "Ejecutiva",
       "credentials": [{ "type": "password", "value": "${PASS_EVA}", "temporary": false }],
       "realmRoles": ["ejecutivo"]
+    },
+    {
+      "username": "admin.app",
+      "enabled": true,
+      "email": "admin.app@nubebank.ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Administración",
+      "lastName": "Aplicación",
+      "credentials": [{ "type": "password", "value": "${PASS_ADMIN_APP}", "temporary": true }],
+      "requiredActions": ["CONFIGURE_TOTP", "UPDATE_PASSWORD"],
+      "realmRoles": ["admin-app"]
+    },
+    {
+      "username": "sintetico.e2e",
+      "enabled": true,
+      "email": "sintetico.e2e@nubebank.ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Cliente",
+      "lastName": "Sintético",
+      "credentials": [{ "type": "password", "value": "${PASS_SINTETICO}", "temporary": false }],
+      "realmRoles": ["cliente"]
     },
     {
       "username": "service-account-svc-transferencias",

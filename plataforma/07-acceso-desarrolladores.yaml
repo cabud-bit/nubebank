@@ -1,0 +1,30 @@
+# =====================================================================
+#  Acceso del equipo de desarrollo a nubebank-dev (grupo de Keycloak)
+# =====================================================================
+# El grupo "desarrolladores" del realm "operaciones" llega a OpenShift en el
+# claim "groups" (ver plataforma/iam/60-oauth-keycloak.yaml). Dar de alta o de
+# baja a alguien = meterlo o sacarlo del grupo en Keycloak, una sola vez.
+#
+# Rol "edit" y NO "admin": puede desplegar, ver logs, escalar, crear
+# ConfigMaps/Secrets... pero NO puede tocar RBAC (darse más permisos ni darlos
+# a otros), ni la cuota/LimitRange. Tampoco exec/attach/port-forward: los
+# reserva a admin la VAP de plataforma/seguridad/50-admision-identidades.yaml.
+# Cualquier cambio a mano lo revierte Argo CD (selfHeal): lo de verdad va por Git.
+#
+# Solo nubebank-dev: Keycloak (nubebank-iam) y Kafka (nubebank-eventos) son de
+# plataforma.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: desarrolladores-edit
+  namespace: nubebank-dev
+  labels:
+    app.kubernetes.io/part-of: nubebank
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: desarrolladores
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit

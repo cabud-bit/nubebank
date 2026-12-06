@@ -19,6 +19,7 @@ resources:
   - plataforma/06-mesh-autorizacion.yaml
   - plataforma/06-mesh-politicas.yaml
   - plataforma/06-resiliencia.yaml
+  - plataforma/07-acceso-desarrolladores.yaml
   # plataforma/cicd
   - plataforma/cicd/10-pipeline.yaml
   - plataforma/cicd/20-disparador.yaml
@@ -29,6 +30,11 @@ resources:
   # servicios/asistente
   - servicios/asistente/openshift/20-build.yaml
   - servicios/asistente/openshift/30-asistente.yaml
+  # servicios/consola (en nubebank-operacion; sus permisos de clúster: plataforma/operacion/)
+  - servicios/consola/openshift/05-secretos.yaml
+  - servicios/consola/openshift/20-build.yaml
+  - servicios/consola/openshift/30-consola.yaml
+  - servicios/consola/openshift/40-observabilidad.yaml
   # servicios/auditoria
   - servicios/auditoria/openshift/05-secretos.yaml
   - servicios/auditoria/openshift/10-postgresql-auditoria.yaml

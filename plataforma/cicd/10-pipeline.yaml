@@ -109,6 +109,37 @@ subjects:
   - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-ci }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank-promover }
 ---
+# Lo mismo en nubebank-operacion, solo para la consola de operación.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-nubebank-promover
+  namespace: nubebank-operacion
+rules:
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreams]
+    resourceNames: [consola]
+    verbs: [get]
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreamtags]
+    verbs: [get, create, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [consola]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-nubebank-promover
+  namespace: nubebank-operacion
+subjects:
+  - { kind: ServiceAccount, name: ci-nubebank, namespace: nubebank-ci }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-nubebank-promover }
+---
 # Tekton Chains sube la FIRMA y la atestación de la imagen al registry usando
 # las credenciales de la SA del TaskRun. Sin push, la firma falla y la
 # ClusterImagePolicy impide arrancar la imagen (SignatureValidationFailed,
@@ -300,7 +331,8 @@ metadata:
   namespace: nubebank-ci
 spec:
   params:
-    - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones | asistente" }
+    - { name: servicio, type: string, description: "clientes | cuentas | transferencias | auditoria | notificaciones | asistente | consola" }
+    - { name: destino, type: string, default: nubebank-dev, description: "Proyecto donde se ejecuta (consola: nubebank-operacion)" }
     - { name: revision, type: string, default: main }
     - { name: repositorio, type: string, description: "URL https del repo (el disparador la toma de nubebank-entorno)" }
   workspaces:
@@ -329,3 +361,4 @@ spec:
         - { name: servicio, value: $(params.servicio) }
         - { name: commit-corto, value: $(tasks.clonar-y-verificar.results.commit-corto) }
         - { name: digest, value: $(tasks.construir.results.IMAGE_DIGEST) }
+        - { name: destino, value: $(params.destino) }

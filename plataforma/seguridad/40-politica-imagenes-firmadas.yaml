@@ -140,3 +140,21 @@ spec:
       matchPolicy: ExactRepository
       exactRepository:
         repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/asistente
+---
+apiVersion: config.openshift.io/v1
+kind: ClusterImagePolicy
+metadata:
+  name: nubebank-firmado-consola
+spec:
+  scopes:
+    - image-registry.openshift-image-registry.svc:5000/nubebank-operacion/consola  # donde se ejecuta (otro proyecto)
+    - image-registry.openshift-image-registry.svc:5000/nubebank-ci/consola         # donde se construye
+  policy:
+    rootOfTrust:
+      policyType: PublicKey
+      publicKey:
+        keyData: ${CLAVE_FIRMA_B64}     # pública de signing-secrets de ESTE clúster (base64)
+    signedIdentity:
+      matchPolicy: ExactRepository
+      exactRepository:
+        repository: image-registry.openshift-image-registry.svc:5000/nubebank-ci/consola

@@ -212,7 +212,8 @@ spec:
         - podSelector: { matchLabels: { app.kubernetes.io/name: auditoria } }
       ports: [{ port: 5432, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
 ---
-# 7) Keycloak (otro proyecto): solo desde el gateway (login) y los servicios (JWKS/tokens)
+# 7) Keycloak (otro proyecto): desde el gateway (login de clientes), los servicios
+#    (JWKS/tokens) y el router (puerta sso.<dominio> del personal)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -241,3 +242,21 @@ spec:
                 operator: In
                 values: [gateway, clientes, cuentas, transferencias, auditoria, notificaciones, asistente]
       ports: [{ port: 8080, protocol: TCP }, { port: 15008, protocol: TCP }]   # 15008 = HBONE (mesh)
+---
+# Puerta del PERSONAL (Routes sso-* de plataforma/iam/keycloak.yaml): el router de
+# OpenShift entra directo a Keycloak. Qué caminos de Keycloak se ven lo deciden las
+# Routes (solo el realm operaciones y los recursos de la pantalla de login).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: permitir-router-a-keycloak
+  namespace: nubebank-iam
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: keycloak }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { policy-group.network.openshift.io/ingress: "" }
+      ports: [{ port: 8080, protocol: TCP }]

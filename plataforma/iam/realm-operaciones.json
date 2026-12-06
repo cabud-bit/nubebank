@@ -1,5 +1,6 @@
 {
   "realm": "operaciones",
+  "attributes": { "frontendUrl": "${URL_SSO}/auth" },
   "displayName": "NubeBank - Operaciones de plataforma",
   "displayNameHtml": "NubeBank · Operaciones",
   "enabled": true,
@@ -25,7 +26,8 @@
   "ssoSessionMaxLifespan": 36000,
   "groups": [
     { "name": "plataforma-admins", "attributes": { "descripcion": ["Administración completa de OpenShift (cluster-admin)"] } },
-    { "name": "plataforma-lectura", "attributes": { "descripcion": ["Consulta de todo el clúster, sin cambios (cluster-reader)"] } }
+    { "name": "plataforma-lectura", "attributes": { "descripcion": ["Consulta de todo el clúster, sin cambios (cluster-reader)"] } },
+    { "name": "desarrolladores", "attributes": { "descripcion": ["Equipo del banco: edit en nubebank-dev (sin RBAC, cuotas ni otros proyectos)"] } }
   ],
   "clients": [
     {
@@ -63,6 +65,17 @@
       "credentials": [{ "type": "password", "value": "${PASS_ADMIN_PLATAFORMA}", "temporary": true }],
       "requiredActions": ["CONFIGURE_TOTP", "UPDATE_PASSWORD"],
       "groups": ["/plataforma-admins"]
+    },
+    {
+      "username": "dev.lucas",
+      "enabled": true,
+      "email": "dev.lucas@nubebank.ejemplo.test",
+      "emailVerified": true,
+      "firstName": "Lucas",
+      "lastName": "Desarrollo",
+      "credentials": [{ "type": "password", "value": "${PASS_DESARROLLADOR}", "temporary": true }],
+      "requiredActions": ["CONFIGURE_TOTP", "UPDATE_PASSWORD"],
+      "groups": ["/desarrolladores"]
     }
   ]
 }

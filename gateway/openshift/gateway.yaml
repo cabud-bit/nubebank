@@ -72,6 +72,8 @@ data:
     upstream notificaciones { zone up_notificaciones 64k; server notificaciones.nubebank-dev.svc.cluster.local:8080 resolve; keepalive 8; }
     upstream asistente      { zone up_asistente 64k;      server asistente.nubebank-dev.svc.cluster.local:8080 resolve;      keepalive 4; }
     upstream keycloak       { zone up_keycloak 64k;       server keycloak.nubebank-iam.svc.cluster.local:8080 resolve;       keepalive 8; }
+    # Consola de operación: en OTRO proyecto (nubebank-operacion) y fuera del mesh.
+    upstream consola        { zone up_consola 64k;        server consola.nubebank-operacion.svc.cluster.local:8080 resolve;  keepalive 4; }
 
     # Límite más estricto para el login: frena ataques de fuerza bruta.
     limit_req_zone $binary_remote_addr zone=login_por_ip:10m rate=2r/s;
@@ -136,6 +138,12 @@ data:
         limit_req zone=api_por_ip burst=20 nodelay;
         proxy_pass http://notificaciones;
       }
+      # Consola de operación (rol admin-app: lo comprueba la consola en cada llamada).
+      location /api/operaciones {
+        limit_req zone=api_por_ip burst=20 nodelay;
+        proxy_read_timeout 120s;         # la prueba extremo a extremo espera a la saga y a Kafka
+        proxy_pass http://consola;
+      }
       location /api/ {
         default_type application/json;
         return 404 '{"error":"Ruta de API desconocida"}';
@@ -146,6 +154,12 @@ data:
       location /auth/admin {
         default_type application/json;
         return 403 '{"error":"La administración de identidad no está expuesta públicamente"}';
+      }
+      # El realm del PERSONAL tiene su propio nombre (sso.<dominio>): aquí no existe.
+      # (^~ gana a las expresiones regulares de abajo.)
+      location ^~ /auth/realms/operaciones {
+        default_type application/json;
+        return 404 '{"error":"No encontrado"}';
       }
       location ~ ^/auth/realms/[^/]+/protocol/openid-connect/(token|auth) {
         limit_req zone=login_por_ip burst=10 nodelay;
@@ -167,6 +181,9 @@ data:
       location = /backoffice/auditoria { return 301 /backoffice/auditoria/; }
       location = /backoffice/clientes { return 301 /backoffice/clientes/; }
       location = /backoffice/cuentas  { return 301 /backoffice/cuentas/; }
+      # Página de la consola de operación (la barra final quita el prefijo).
+      location /operaciones/ { proxy_pass http://consola/; }
+      location = /operaciones { return 301 /operaciones/; }
       location / {
         proxy_pass http://transferencias;
       }
@@ -197,7 +214,7 @@ spec:
         app.kubernetes.io/component: gateway
         app.kubernetes.io/part-of: nubebank
       annotations:
-        config-version: "7"     # súbelo para reiniciar tras editar el ConfigMap
+        config-version: "8"     # súbelo para reiniciar tras editar el ConfigMap
     spec:
       serviceAccountName: gateway            # identidad propia en el mesh (fase 10)
       automountServiceAccountToken: false

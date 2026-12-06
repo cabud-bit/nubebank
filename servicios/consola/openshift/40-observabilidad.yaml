@@ -1,0 +1,45 @@
+# =====================================================================
+#  La consola también se vigila: métricas y alerta de monitoreo sintético
+# =====================================================================
+# Las pruebas automáticas (PRUEBAS_AUTOMATICAS) publican
+#   nubebank_consola_prueba_ok{bateria}  1 = la última ejecución sin fallos
+# Una alerta basada en pruebas es la más cercana a "¿le funciona el banco a un
+# cliente?": salta aunque todos los pods estén Running.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: consola
+  namespace: nubebank-operacion
+  labels: { app.kubernetes.io/part-of: nubebank }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: consola }
+  endpoints:
+    - port: metricas
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nubebank-alertas-operacion
+  namespace: nubebank-operacion
+  labels: { app.kubernetes.io/part-of: nubebank }
+spec:
+  groups:
+    - name: nubebank.operacion
+      rules:
+        - alert: NubeBankPruebaSinteticaFallando
+          # for 10m: con salud cada 5 min, hacen falta 2-3 fallos seguidos (no un parpadeo).
+          expr: min by (bateria) (nubebank_consola_prueba_ok) == 0
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: "La prueba sintética «{{ $labels.bateria }}» está fallando"
+            description: "El banco no supera la batería {{ $labels.bateria }} de la consola de operación. Ver /operaciones/ -> Pruebas (cada paso fallido enlaza a Rastrear)."
+        - alert: NubeBankConsolaSinDatos
+          expr: absent(up{namespace="nubebank-operacion", job="consola"} == 1)
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "La consola de operación no responde: nadie está probando el banco"
