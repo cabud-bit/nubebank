@@ -645,12 +645,27 @@ fase_oauth() {
   # del banco. Se lee el nombre que asignó el router (subdomain "sso" es una petición).
   esperar "Route sso-operaciones (Argo CD)" 600 sh -c '[ -n "$(oc get route sso-operaciones -n nubebank-iam -o jsonpath="{.status.ingress[0].host}")" ]'
   url="https://$(oc get route sso-operaciones -n nubebank-iam -o jsonpath='{.status.ingress[0].host}')/auth"
-  # CRC en Windows/macOS no tiene DNS comodín: cada nombre va en el fichero hosts, y
-  # CRC solo añade los de Routes con spec.host (esta usa subdomain, por portabilidad).
+  # Sin DNS comodín (CRC en Windows/macOS, y también en Linux si NetworkManager no
+  # gestiona el DNS, p. ej. Ubuntu): cada nombre va en el fichero hosts, y CRC solo
+  # añade los de Routes con spec.host (esta usa subdomain, por portabilidad).
   local h=${url#https://} rc=0; h=${h%%/*}
   curl -sk -o /dev/null --max-time 10 "https://$h/" 2>/dev/null || rc=$?
-  [ "$rc" -ne 6 ] || falla \
-    "este equipo no resuelve $h. En CRC: añadir '127.0.0.1 $h' al fichero hosts (como administrador) y repetir"
+  if [ "$rc" -eq 6 ]; then
+    # La IP depende de la red de CRC: en Linux (libvirt) la VM tiene IP propia
+    # (crc ip, normalmente 192.168.130.11); en Windows/macOS (red de usuario) es
+    # 127.0.0.1. Fuera de CRC, la IP del router de ingress del clúster.
+    local ip="" hosts=/etc/hosts
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*) ip=127.0.0.1; hosts='C:\Windows\System32\drivers\etc\hosts';;
+      Darwin) ip=127.0.0.1;;
+      *) ip=$(crc ip 2>/dev/null || true);;
+    esac
+    if [ -n "$ip" ]; then
+      falla "este equipo no resuelve $h. Añadir '$ip $h' a $hosts (como administrador, FUERA de la sección de CRC) y repetir"
+    else
+      falla "este equipo no resuelve $h. Añadir '<IP del router de ingress> $h' a $hosts (como administrador) y repetir"
+    fi
+  fi
   esperar "realm operaciones publicado" 600 curl -sfk "$url/realms/operaciones/.well-known/openid-configuration"
   # Secreto del cliente OIDC: de Vault a openshift-config. (No hay SecretStore en
   # openshift-config: el operador de Vault no puede crear políticas nuevas sin el

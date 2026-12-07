@@ -112,6 +112,8 @@ o (c) un ajuste de umbral que **nombra** cada excepción. Todo lo demás se arre
     El emisor del realm lo fija su atributo `frontendUrl`. Trampa de CRC en Windows: no
     hay DNS comodín; CRC añade al fichero `hosts` las Routes con `spec.host`, no las que
     usan `subdomain` (portables): hay que añadir `127.0.0.1 sso.apps-crc.testing` a mano.
+    En CRC sobre Linux (libvirt, p. ej. Ubuntu sin DNS de NetworkManager) pasa lo mismo,
+    pero la IP es la de la VM, no 127.0.0.1: `echo "$(crc ip) sso.apps-crc.testing" | sudo tee -a /etc/hosts`.
 
 ## Confiar en la CA del banco desde Windows (quitar el "No es seguro")
 
