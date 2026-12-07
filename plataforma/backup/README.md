@@ -52,12 +52,15 @@ oc apply -f plataforma/backup/60-politica-nubebank-dev.yaml
 ## Panel
 
 `https://k10-route-kasten-io.apps-crc.testing/k10/` — entrar con el token de TU usuario
-(queda registrado quién entró; necesita ser cluster-admin o del grupo `k10:admins`):
+(queda registrado quién entró; necesita ser cluster-admin o del grupo `k10:admins`).
+Con `admin.plataforma` (grupo `plataforma-admins` -> cluster-admin), login por Keycloak:
 
 ```powershell
-oc login -u kubeadmin https://api.crc.testing:6443
-oc whoami -t
+oc login --web https://api.crc.testing:6443   # abre el navegador: usuario + contraseña + TOTP
+oc whoami -t | Set-Clipboard                  # el token, al portapapeles (no a la pantalla)
 ```
+
+El token caduca a los 15 min sin uso (8 h como máximo): al caducar, Kasten vuelve a pedirlo.
 
 > Kasten 9 no crea una ServiceAccount única (cada servicio tiene la suya):
 > no usar `oc create token k10-k10`, esa cuenta no existe.
