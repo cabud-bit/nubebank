@@ -134,10 +134,18 @@ app.use((err, req, res, next) => {
 const PROGRAMA = Object.fromEntries((process.env.PRUEBAS_AUTOMATICAS || "")
   .split(",").map((x) => x.trim().split(":")).filter(([b, m]) => pruebas.bateriaPorId[b] && Number(m) >= 1)
   .map(([b, m]) => [b, Number(m)]));
+// Tras un fallo se repite pronto (REINTENTO_MIN): si no, una batería lenta (e2e cada 30 min)
+// que falló en un corte breve dejaría la métrica a 0 media hora y la alerta saltaría con el
+// banco ya recuperado. La alerta exige `for: 10m`, así que 2-3 reintentos fallidos = avería real.
+const REINTENTO_MIN = 3;
 for (const [bateria, minutos] of Object.entries(PROGRAMA)) {
-  const correr = () => lanzar(bateria, "automatico", "automatica").catch((err) => log("warn", "prueba automática con error", { bateria, error: err.message }));
+  const correr = async () => {
+    let fallo = true;
+    try { fallo = (await lanzar(bateria, "automatico", "automatica"))?.resultado === "fallo"; }
+    catch (err) { log("warn", "prueba automática con error", { bateria, error: err.message }); }
+    setTimeout(correr, (fallo ? Math.min(minutos, REINTENTO_MIN) : minutos) * 60000).unref();
+  };
   setTimeout(correr, 60000 + Math.random() * 30000).unref();        // primera, al minuto de arrancar
-  setInterval(correr, minutos * 60000).unref();
 }
 
 const server = app.listen(PORT, () => log("info", "Consola de operación escuchando", { puerto: PORT, automaticas: PROGRAMA, pruebasPreparadas: pruebas.preparado() }));

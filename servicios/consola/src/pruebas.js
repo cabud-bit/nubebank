@@ -175,7 +175,10 @@ const BATERIAS = [
         return { detalle: `${up.length} objetivos respondiendo` };
       });
       await ej.paso("Alertas: ninguna disparada", async () => {
-        const reglas = await estado.alertas();
+        // Fuera las alertas que nacen de las propias baterías: si no, «plataforma» falla porque
+        // la alerta está activa, y la alerta sigue activa porque «plataforma» falla (bucle).
+        const PROPIAS = ["NubeBankPruebaSinteticaFallando", "NubeBankConsolaSinDatos"];
+        const reglas = (await estado.alertas()).filter((r) => !PROPIAS.includes(r.nombre));
         const activas = reglas.filter((r) => r.estado === "firing");
         const pendientes = reglas.filter((r) => r.estado === "pending");
         if (activas.some((r) => r.severidad === "critical")) throw new Error(`Críticas: ${activas.map((r) => r.nombre).join(", ")}`);
