@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turnos de guardia NubeBank</title>
+<meta name="claude:search" content="Portada interactiva de un curso de OpenShift y arquitectura de microservicios sobre un banco ficticio de laboratorio. El temario se muestra como un plano de metro con cuatro líneas y quince estaciones; al elegir una se ven su incidente, conceptos y laboratorio, y se puede marcar el progreso. Incluye un simulador de sondas liveness y readiness y un pequeño test.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning, calm and exact, a senior engineer's notebook
+   IDEA a transit map of the course: four lines (blocks), fifteen stations (shifts)
+   PICTURE the route map on NubeBank's night-navy band; below, a live probe simulator
+   COLOUR NubeBank navy ground band, white page, line colours teal/blue/orange/red
+   TYPE Archivo wide 800 display + Inter text
+   LAYOUT map full width under a modest title; station card + method beside on laptop, stacked on phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1220);--ink:light-dark(#0e1726,#e7ecf5);--soft:light-dark(#5b6678,#9aa6ba);--rule:light-dark(#dfe4ec,#24304a);--panel:light-dark(#f4f6fa,#121b2d);--navy:#0a1633;--l1:#13a89e;--l2:#2f6fe4;--l3:#ef8a1f;--l4:#d7263d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;font-stretch:112%;letter-spacing:-.02em;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,50px);font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);font-weight:800;margin-bottom:12px}
+h3{font-size:20px;font-weight:700}
+a{color:inherit}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--navy);color:#eef3fb}
+.top p{color:#b9c6dd;max-width:62ch;margin:10px 0 0}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:18px}
+.tally{display:flex;gap:24px}
+.tally b{display:block;font:800 clamp(30px,4vw,44px)/1 Archivo,sans-serif;font-stretch:112%;color:#fff}
+.tally span{font-size:13px;color:#b9c6dd}
+.fig{position:relative;margin-top:24px;height:430px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{font:600 14px Inter,sans-serif;fill:#eef3fb}
+.fig .bl{font:800 13px Archivo,sans-serif;font-stretch:112%}
+.st{cursor:pointer}
+.st:focus{outline:none}.st:focus-visible circle.ring{stroke:#fff;stroke-width:3}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:#b9c6dd;margin-top:10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:32px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:14px;padding:24px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;color:#fff}
+.quote{border-left:3px solid var(--line,var(--l1));padding:4px 0 4px 14px;margin:14px 0;font-style:italic}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.chips span{border:1px solid var(--rule);border-radius:8px;padding:3px 10px;font-size:14px;background:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:14px}
+button,.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+button:hover,.btn:hover{border-color:var(--soft)}
+button:focus-visible,.btn:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--l2);outline-offset:2px}
+.btn.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+label.chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+label.chk input{width:20px;height:20px}
+textarea{width:100%;min-height:96px;font:16px/1.5 Inter,sans-serif;border:1px solid var(--rule);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
+.small{font-size:13px;color:var(--soft)}
+ol.method{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+ol.method li{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:12px;padding-bottom:10px;border-bottom:1px solid var(--rule)}
+ol.method b{font-family:Archivo,sans-serif;font-stretch:112%}
+.sim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:32px;align-items:start}
+input[type=range]{width:100%;accent-color:var(--l1);height:44px}
+.big{font:800 clamp(34px,5vw,52px)/1 Archivo,sans-serif;font-stretch:112%}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.tl{margin:6px 0 18px}
+.tl .lab{display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px;gap:10px}
+.bar{position:relative;height:30px;border-radius:6px;background:var(--panel);overflow:hidden;border:1px solid var(--rule)}
+.bar span{position:absolute;top:0;bottom:0}
+.k-ok{background:var(--l1)}.k-err{background:var(--l3)}.k-out{background:repeating-linear-gradient(135deg,#8b95a7 0 6px,#a9b2c2 6px 12px)}.k-boot{background:var(--l2)}.k-wait{background:var(--l4)}.k-down{background:#1d2433}
+.keys{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--soft)}
+.keys i{display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+.axis{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:16px;margin-top:8px}
+.verdict div{border-top:3px solid var(--rule);padding-top:8px}
+.verdict small{display:block;color:var(--soft);font-size:13px}
+.q{border-top:1px solid var(--rule);padding:16px 0}
+.q p{margin:0 0 10px;font-weight:600}
+.opts{display:grid;gap:8px}
+.opts button{justify-content:flex-start;text-align:left;min-height:44px;height:auto;padding:10px 14px;font-weight:500}
+.opts button.ok{border-color:var(--l1);box-shadow:inset 4px 0 0 var(--l1)}
+.opts button.no{border-color:var(--l4);box-shadow:inset 4px 0 0 var(--l4)}
+.fb{margin-top:8px;font-size:15px}
+pre{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px;overflow-x:auto;margin:0;font-size:14px}
+.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start;margin-top:12px}
+@media(max-width:860px){.grid2,.sim{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.fig{height:auto}.cmd{grid-template-columns:minmax(0,1fr)}ol.method li{grid-template-columns:minmax(0,1fr);gap:2px}}
+@media(prefers-reduced-motion:no-preference){.st circle.ring{transition:r .2s}}
+</style>
+</head>
+<body>
+
+<header class="band top">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>15 turnos de guardia en NubeBank</h1>
+        <p>Un curso para pasar de programador a arquitecto. El banco ya funciona en tu CRC: aquí aprendes a entenderlo, romperlo, arreglarlo y defender cada decisión. Elige una estación.</p>
+      </div>
+      <div class="tally">
+        <div><b id="nEsc">1</b><span>turnos escritos</span></div>
+        <div><b id="nHechos">0</b><span>terminados por ti</span></div>
+      </div>
+    </div>
+    <div class="fig" id="mapa"><svg id="svg" role="img" aria-label="Plano del curso: cuatro líneas y quince turnos"></svg></div>
+    <div class="legend">
+      <span><i style="background:var(--l1)"></i>I · El banco por dentro</span>
+      <span><i style="background:var(--l2)"></i>II · Confianza</span>
+      <span><i style="background:var(--l3)"></i>III · Operar</span>
+      <span><i style="background:var(--l4)"></i>IV · Sobrevivir</span>
+      <span>Estación llena: escrita · hueca: pendiente · con ✓: la terminaste</span>
+    </div>
+  </div>
+</header>
+
+<section class="band">
+  <div class="wrap grid2">
+    <article class="card" id="ficha" aria-live="polite"></article>
+    <div>
+      <h2>Cómo se aprende aquí</h2>
+      <ol class="method">
+        <li><b>Incidente</b><span>Cada turno empieza con un ticket. El concepto llega con un problema, no con una definición.</span></li>
+        <li><b>La idea</b><span>Una analogía y un diagrama: el modelo mental antes que los comandos.</span></li>
+        <li><b>Predice</b><span>Escribe qué pasará <em>antes</em> de ejecutar. Si fallas, aprendes el doble.</span></li>
+        <li><b>Laboratorio</b><span>Comandos reales sobre tu banco, con la consola de operación abierta.</span></li>
+        <li><b>Rómpelo</b><span>Fallos a propósito, siempre con el "cómo volver" escrito.</span></li>
+        <li><b>Decide</b><span>Un dilema con dos salidas razonables. Elige y di qué sacrificas.</span></li>
+        <li><b>Historia de guerra</b><span>Incidentes que pasaron de verdad en este laboratorio.</span></li>
+        <li><b>Cuaderno</b><span>Una decisión por turno en <code>curso/cuaderno.md</code>: tu portafolio al terminar.</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band" style="background:var(--panel);border-block:1px solid var(--rule)" id="simulador">
+  <div class="wrap">
+    <h2>Turno 01 · ¿Qué pasa si la liveness consulta la base de datos?</h2>
+    <p class="small" style="margin-top:0">Modelo con los números reales de <code>30-clientes.yaml</code>: readiness cada 5 s (2 fallos), liveness cada 10 s (3 fallos), startup cada 2 s hasta 60 s, backoff 10 → 300 s. Tiempos aproximados.</p>
+    <div class="sim">
+      <div>
+        <label for="dur"><b>La base de datos se para durante</b></label>
+        <div class="big" id="durTxt">6 min 0 s</div>
+        <input type="range" id="dur" min="5" max="600" step="5" value="360">
+        <div class="presets">
+          <button data-d="20">20 s</button><button data-d="40">40 s</button><button data-d="360">6 min (ticket)</button><button data-d="480">8 min</button>
+        </div>
+        <div class="verdict" id="veredicto"></div>
+      </div>
+      <div>
+        <div id="lineas"></div>
+        <div class="axis" id="eje"></div>
+        <div class="keys" style="margin-top:12px">
+          <span><i class="k-ok"></i>atiende</span><span><i class="k-err"></i>en el Service, fallando</span><span><i class="k-out"></i>fuera del Service (readiness)</span><span><i class="k-boot"></i>arrancando (startup)</span><span><i class="k-wait"></i>CrashLoopBackOff</span><span><i class="k-down"></i>BD parada</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap grid2">
+    <div>
+      <h2>Compruébate: turno 01</h2>
+      <div id="quiz"></div>
+    </div>
+    <div>
+      <h2>Antes de cada turno</h2>
+      <p>Si el PC se suspendió, el banco no responde hasta que lo arrancas de nuevo:</p>
+      <div class="cmd"><pre id="c1">C:\Users\carlos\Claude\Openshift\nubebank\herramientas\crc-arrancar.ps1</pre><button data-copy="c1">Copiar</button></div>
+      <p>Credenciales del clúster para cada terminal:</p>
+      <div class="cmd"><pre id="c2">$env:KUBECONFIG = "$HOME\.crc\machines\crc\kubeconfig"; oc project nubebank-dev</pre><button data-copy="c2">Copiar</button></div>
+      <p>Y deja abierta la consola de operación (usuario <code>admin.app</code>): <code>https://api-nubebank-dev.apps-crc.testing/operaciones/</code></p>
+      <p class="small">Tu progreso y tus notas se guardan solo en este navegador. Lo que cuenta es tu cuaderno en Git.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const REPO = "https://github.com/cabud-bit/nubebank/blob/main/curso/";
+const B = [
+  {n:"I · El banco por dentro", c:"var(--l1)"},
+  {n:"II · Confianza", c:"var(--l2)"},
+  {n:"III · Operar", c:"var(--l3)"},
+  {n:"IV · Sobrevivir", c:"var(--l4)"}];
+const T = [
+  {b:0,t:"El mapa del banco",i:"Un cliente dice que su transferencia desapareció.",k:["Microservicio","Gateway","X-Request-Id","Trazabilidad"],p:"Consola → Rastrear"},
+  {b:0,t:"El proceso que se cura solo",i:"La BD paró 6 min; Clientes volvió más tarde, con 5 reinicios y CrashLoopBackOff.",k:["Imagen","Contenedor","Pod","Estado deseado","Sondas liveness / readiness / startup","Backoff"],p:"clientes, mongodb-clientes",f:"01-el-proceso-que-se-cura-solo.md"},
+  {b:0,t:"Cambiar sin apagar",i:"Cada despliegue da 503 durante 10 s.",k:["Deployment","ReplicaSet","Service","Rolling update","preStop","PDB","HPA"],p:"carga.js, Topology"},
+  {b:0,t:"El dinero no se evapora",i:"Reiniciamos la BD y un saldo quedó mal.",k:["Con estado / sin estado","PVC","StatefulSet","BD por servicio","NUMERIC","UPDATE atómico"],p:"postgresql-cuentas"},
+  {b:0,t:"Una transferencia, tres servicios",i:"Se debitó pero no se acreditó.",k:["Saga orquestada","Compensación","Idempotency-Key","Reintentos"],p:"caos-transferencias.js"},
+  {b:1,t:"¿Quién eres y qué puedes hacer?",i:"admin.app no puede entrar al portal (pasó de verdad).",k:["OIDC","JWT","Roles","Autorización por propiedad","Mínimo privilegio"],p:"Keycloak"},
+  {b:1,t:"Desconfía de todos",i:"Un pod intruso llegó a la base de datos.",k:["NetworkPolicy","mTLS","Zero trust","AuthorizationPolicy","Admisión"],p:"Mesh ambient, probar-admision.sh"},
+  {b:1,t:"Contado una sola vez",i:"Auditoría tiene la transferencia dos veces.",k:["Eventos","Kafka","Particiones","Outbox","Consumidor idempotente","Lag"],p:"Kafka, Auditoría"},
+  {b:2,t:"Ver sin mirar",i:"La alerta crítica no se apaga y el banco está sano (pasó de verdad).",k:["Métricas","SLO","Alertas","Monitoreo sintético","Bucles de retroalimentación"],p:"Consola, Prometheus"},
+  {b:2,t:"Git manda",i:"Arreglé algo con oc edit y a los 3 min volvió.",k:["CI/CD","Tekton","Firma de imágenes","GitOps","Self-heal"],p:"Tekton, Argo CD, cosign"},
+  {b:2,t:"Secretos que no se escriben",i:"Hay una contraseña en un YAML de Git.",k:["Vault","External Secrets","Rotación sin corte","Rotura de cristal"],p:"Vault, ESO"},
+  {b:3,t:"Cuando todo falla",i:"Ransomware: borraron la BD de cuentas.",k:["Backup lógico","Inmutabilidad","RPO / RTO","Simulacros"],p:"Kasten, S3 Object Lock"},
+  {b:3,t:"Demostrarlo ante el auditor",i:"Llega la auditoría PCI-DSS el lunes.",k:["Cumplimiento como código","Excepciones","Evidencia"],p:"Compliance Operator"},
+  {b:3,t:"Una IA que no puede robar",i:"Un cliente le pidió al asistente los datos de otro.",k:["Herramientas con JWT","Inyección de prompt","Defensa en capas"],p:"Asistente + Ollama"},
+  {b:3,t:"Proyecto: el segundo sitio",i:"Se cayó el centro de datos principal.",k:["DR","RPO / RTO reales","Portabilidad","Runbook"],p:"instalar.sh en 2 clústeres"}];
+const num = (i) => String(i).padStart(2, "0");
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("nb-curso-" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("nb-curso-" + k, JSON.stringify(v)); } catch {} }};
+let hechos = store.get("hechos", []);
+let sel = 1;
+
+const svg = document.getElementById("svg");
+const mapa = document.getElementById("mapa");
+function dibujar() {
+  const W = mapa.clientWidth;
+  const narrow = W < 640;
+  const pos = [];
+  if (narrow) {
+    const gap = 46, H = 30 + gap * (T.length - 1) + 30;
+    mapa.style.height = H + "px";
+    T.forEach((t, i) => pos.push({x: 22, y: 30 + i * gap, lx: 46}));
+  } else {
+    mapa.style.height = "";
+    const cols = 4, cw = W / cols, top = 56, gap = 70;
+    const idx = [0, 0, 0, 0];
+    T.forEach((t) => { pos.push({x: cw * t.b + 26, y: top + idx[t.b] * gap, lx: cw * t.b + 50}); idx[t.b]++; });
+  }
+  let d = "";
+  for (let i = 0; i < T.length - 1; i++) {
+    const a = pos[i], b = pos[i + 1];
+    // Transbordo: baja, cruza por debajo de las etiquetas y sube por el margen de la columna siguiente.
+    const gx = b.x - 22, by = a.y + 28;
+    const path = a.x === b.x ? `M${a.x} ${a.y}L${b.x} ${b.y}` : `M${a.x} ${a.y}V${by - 10}Q${a.x} ${by} ${a.x + 10} ${by}H${gx - 10}Q${gx} ${by} ${gx} ${by - 10}V${b.y + 10}Q${gx} ${b.y} ${gx + 10} ${b.y}H${b.x}`;
+    d += `<path d="${path}" stroke="${B[T[i + 1].b].c}" stroke-width="7" fill="none" stroke-linecap="round" opacity="${T[i].b === T[i + 1].b ? 1 : .55}"/>`;
+  }
+  if (!narrow) B.forEach((b, i) => { d += `<text class="bl" x="${(W / 4) * i + 14}" y="22" style="fill:${b.c}">${esc(b.n)}</text>`; });
+  T.forEach((t, i) => {
+    const p = pos[i], c = B[t.b].c, esc0 = !!t.f, done = hechos.includes(i), on = i === sel;
+    const maxc = narrow ? W - p.lx - 8 : W / 4 - 60;
+    let label = `${num(i)}  ${t.t}`;
+    const maxChars = Math.max(10, Math.floor(maxc / 7.6));
+    if (label.length > maxChars) label = label.slice(0, maxChars - 1) + "…";
+    d += `<g class="st" tabindex="0" role="button" data-i="${i}" aria-label="Turno ${num(i)}: ${esc(t.t)}">
+      <circle cx="${p.x}" cy="${p.y}" r="22" fill="transparent"/>
+      <circle class="ring" cx="${p.x}" cy="${p.y}" r="${on ? 13 : 10}" fill="${esc0 ? c : "#0a1633"}" stroke="${on ? "#fff" : c}" stroke-width="${on ? 4 : 3}" ${esc0 ? "" : 'stroke-dasharray="3 3"'}/>
+      ${done ? `<path d="M${p.x - 5} ${p.y}l3.5 4 7-8" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/>` : ""}
+      <text x="${p.lx}" y="${p.y + 5}" style="${on ? "font-weight:800" : ""}">${esc(label)}</text></g>`;
+  });
+  svg.innerHTML = d;
+}
+svg.addEventListener("click", (e) => { const g = e.target.closest(".st"); if (g) elegir(+g.dataset.i, true); });
+svg.addEventListener("keydown", (e) => { const g = e.target.closest(".st"); if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); elegir(+g.dataset.i, true); } });
+const ro = new ResizeObserver(dibujar); ro.observe(mapa);
+
+function ficha() {
+  const t = T[sel], c = B[t.b].c, done = hechos.includes(sel);
+  const el = document.getElementById("ficha");
+  el.style.setProperty("--line", c);
+  el.innerHTML = `
+    <span class="tag" style="background:${c}">${esc(B[t.b].n)}</span>
+    <h2 style="margin-top:12px">Turno ${num(sel)} · ${esc(t.t)}</h2>
+    <p class="quote">"${esc(t.i)}"</p>
+    <b>Conceptos</b><div class="chips">${t.k.map((k) => `<span>${esc(k)}</span>`).join("")}</div>
+    <b>En tu laboratorio</b><p style="margin:4px 0 0">${esc(t.p)}</p>
+    <div class="row">
+      ${t.f ? `<a class="btn main" href="${REPO + t.f}">Abrir el turno</a>` : `<span class="small">Este turno todavía no está escrito.</span>`}
+      ${t.f && sel === 1 ? `<a class="btn" href="#simulador">Simulador</a>` : ""}
+      <label class="chk"><input type="checkbox" id="hecho" ${done ? "checked" : ""}> Lo terminé</label>
+    </div>
+    <label for="nota" style="display:block;margin-top:14px"><b>Mi predicción o mis notas</b></label>
+    <textarea id="nota" placeholder="Antes de ejecutar: ¿qué crees que pasará?">${esc(store.get("nota-" + sel, ""))}</textarea>`;
+  document.getElementById("hecho").addEventListener("change", (e) => {
+    hechos = e.target.checked ? [...new Set([...hechos, sel])] : hechos.filter((x) => x !== sel);
+    store.set("hechos", hechos); contar(); dibujar();
+  });
+  document.getElementById("nota").addEventListener("input", (e) => store.set("nota-" + sel, e.target.value));
+}
+function contar() {
+  document.getElementById("nEsc").textContent = T.filter((t) => t.f).length;
+  document.getElementById("nHechos").textContent = hechos.length;
+}
+function elegir(i, push) {
+  sel = i; ficha(); dibujar();
+  if (push) history.replaceState(null, "", "#turno-" + num(i));
+}
+function desdeHash() { const m = /^#turno-(\d\d)$/.exec(location.hash); if (m && T[+m[1]]) elegir(+m[1], false); }
+window.addEventListener("hashchange", desdeHash);
+
+// ---- Simulador de sondas (turno 01) ----
+function simular(D, mala) {
+  const segs = [], ready = D < 10 ? D : Math.ceil(D / 5) * 5;
+  segs.push(["k-err", 0, Math.min(D, 10)]);
+  if (!mala || D <= 30) {
+    if (D >= 10) segs.push(["k-out", 10, ready]);
+    return {segs, vuelta: ready, reinicios: 0};
+  }
+  segs.push(["k-out", 10, 30]);
+  let s = 30, back = 10, reinicios = 1;
+  for (;;) {
+    if (D <= s + 60) {
+      const ok = s + Math.max(2, Math.ceil((D - s) / 2) * 2) + 3;
+      segs.push(["k-boot", s, ok]);
+      return {segs, vuelta: ok, reinicios};
+    }
+    segs.push(["k-boot", s, s + 60]);
+    segs.push(["k-wait", s + 60, s + 60 + back]);
+    s = s + 60 + back; back = Math.min(back * 2, 300); reinicios++;
+  }
+}
+const fmt = (s) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+function barra(segs, fin) {
+  return `<div class="bar">${segs.map(([k, a, b]) => `<span class="${k}" style="left:${(a / fin) * 100}%;width:${((b - a) / fin) * 100}%"></span>`).join("")}</div>`;
+}
+function pintarSim() {
+  const D = +document.getElementById("dur").value;
+  document.getElementById("durTxt").textContent = fmt(D);
+  const buena = simular(D, false), mala = simular(D, true);
+  const fin = Math.max(mala.vuelta, D) * 1.06 + 10;
+  const okTail = (r) => [["k-ok", r.vuelta, fin]];
+  document.getElementById("lineas").innerHTML = `
+    <div class="tl"><div class="lab"><b>Base de datos</b><span>vuelve a los ${fmt(D)}</span></div>${barra([["k-down", 0, D], ["k-ok", D, fin]], fin)}</div>
+    <div class="tl"><div class="lab"><b>Clientes · liveness NO mira la BD</b><span>NubeBank hoy</span></div>${barra([...buena.segs, ...okTail(buena)], fin)}</div>
+    <div class="tl"><div class="lab"><b>Clientes · liveness hace ping a la BD</b><span>el "arreglo" del compañero</span></div>${barra([...mala.segs, ...okTail(mala)], fin)}</div>`;
+  const marcas = [0, .25, .5, .75, 1].map((f) => fmt(Math.round((fin * f) / 5) * 5));
+  document.getElementById("eje").innerHTML = marcas.map((m) => `<span>${m}</span>`).join("");
+  const extra = mala.vuelta - buena.vuelta;
+  document.getElementById("veredicto").innerHTML = `
+    <div style="border-color:var(--l1)"><b class="big" style="font-size:28px">${fmt(buena.vuelta)}</b><small>sin servicio · 0 reinicios</small></div>
+    <div style="border-color:var(--l4)"><b class="big" style="font-size:28px">${fmt(mala.vuelta)}</b><small>sin servicio · ${mala.reinicios} reinicios por pod</small></div>
+    <div><b class="big" style="font-size:28px">+${fmt(Math.max(0, extra))}</b><small>${extra > 0 ? "de castigo por la sonda mala (según dónde caiga la vuelta en el backoff)" : D <= 30 ? "corte demasiado corto para 3 liveness fallidas" : "esta vez hubo suerte con el backoff"}</small></div>`;
+}
+document.getElementById("dur").addEventListener("input", pintarSim);
+document.querySelectorAll("[data-d]").forEach((b) => b.addEventListener("click", () => { document.getElementById("dur").value = b.dataset.d; pintarSim(); }));
+
+// ---- Test ----
+const Q = [
+  {p:"Un pod aparece como 0/1 Running con RESTARTS 0. ¿Qué pasa?", o:["Falla la liveness: se va a reiniciar","Falla la readiness: no recibe tráfico, pero no se reinicia","Falla la startup: todavía no arrancó"], r:1, e:"Running y sin reinicios significa que la liveness está bien. 0/1 significa que está fuera de los endpoints del Service."},
+  {p:"Borras un pod de clientes y aparece otro. ¿Quién lo creó?", o:["El Deployment","El ReplicaSet","El kubelet"], r:1, e:"El ReplicaSet mantiene N copias de una plantilla. El Deployment gestiona versiones (un ReplicaSet por versión). El kubelet reinicia contenedores dentro de un pod, no crea pods."},
+  {p:"Un pod tiene RESTARTS 14 y CrashLoopBackOff. ¿Qué miras primero?", o:["oc logs <pod>","oc logs <pod> --previous y oc describe pod <pod>","oc get events -A"], r:1, e:"--previous muestra los logs del contenedor que murió; los actuales pueden estar vacíos. Los Events del describe dicen por qué murió (OOMKilled, liveness, imagen)."}];
+const quiz = document.getElementById("quiz");
+quiz.innerHTML = Q.map((q, i) => `<div class="q"><p>${esc(q.p)}</p><div class="opts">${q.o.map((o, j) => `<button data-q="${i}" data-o="${j}">${esc(o)}</button>`).join("")}</div><div class="fb" id="fb${i}"></div></div>`).join("");
+quiz.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-q]"); if (!b) return;
+  const q = Q[+b.dataset.q], ok = +b.dataset.o === q.r;
+  b.parentElement.querySelectorAll("button").forEach((x) => x.classList.remove("ok", "no"));
+  b.classList.add(ok ? "ok" : "no");
+  document.getElementById("fb" + b.dataset.q).textContent = (ok ? "Correcto. " : "Todavía no. ") + q.e;
+});
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = "Copiado"; }
+  catch { b.textContent = "Selecciona y copia"; }
+  setTimeout(() => { b.textContent = "Copiar"; }, 1600);
+}));
+
+contar(); ficha(); pintarSim(); desdeHash();
+}
+</script>
+</body>
+</html>
