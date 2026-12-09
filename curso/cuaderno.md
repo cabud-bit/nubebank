@@ -33,4 +33,6 @@ prueba de que no solo sabes **qué** hace NubeBank, sino **por qué** y **a qué
 
 ## Mis entradas
 
+<!-- Turno 00: "Trazabilidad de NubeBank: qué rastro guarda y dónde" -->
+
 <!-- Turno 01: "Diseño de sondas para los 6 servicios de NubeBank" -->

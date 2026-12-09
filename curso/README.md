@@ -36,18 +36,24 @@ la decisión, las alternativas y qué sacrificaste. Al final del curso, ese cuad
 ## Mapa del curso
 
 ```
- BLOQUE I · El banco por dentro          BLOQUE II · Confianza          BLOQUE III · Operar           BLOQUE IV · Sobrevivir
- ──────────────────────────────          ─────────────────────          ───────────────────          ─────────────────────
- 00 El mapa del banco                    05 ¿Quién eres?                08 Ver sin mirar              11 Cuando todo falla
- 01 El proceso que se cura solo   ──►    06 Desconfía de todos   ──►    09 Git manda           ──►    12 Demostrarlo al auditor
- 02 Cambiar sin apagar                   07 Contado una sola vez        10 Secretos que no            13 Una IA que no puede robar
- 03 El dinero no se evapora                                                se escriben                14 PROYECTO: el segundo sitio
- 04 Una transferencia, tres servicios
+ BLOQUE I · El banco por dentro           BLOQUE II · Confianza
+ ──────────────────────────────────       ──────────────────────────────
+ 00 El mapa del banco                     05 ¿Quién eres?
+ 01 El proceso que se cura solo     ──►   06 Desconfía de todos
+ 02 Cambiar sin apagar                    07 Contado una sola vez
+ 03 El dinero no se evapora                            │
+ 04 Una transferencia, tres servicios                  ▼
+ BLOQUE III · Operar                      BLOQUE IV · Sobrevivir
+ ──────────────────────────────────       ──────────────────────────────
+ 08 Ver sin mirar                         11 Cuando todo falla
+ 09 Git manda                       ──►   12 Demostrarlo al auditor
+ 10 Secretos que no se escriben           13 Una IA que no puede robar
+                                          14 PROYECTO: el segundo sitio
 ```
 
 | # | Turno | Incidente que lo abre | Conceptos | Piezas del laboratorio | Estado |
 |---|---|---|---|---|---|
-| 00 | **El mapa del banco** | "Un cliente dice que su transferencia desapareció" | Microservicio, gateway, `X-Request-Id`, trazabilidad | Consola → *Rastrear* | 📝 |
+| 00 | [**El mapa del banco**](00-el-mapa-del-banco.md) | "Un cliente dice que su transferencia desapareció" | Microservicio, gateway, `X-Request-Id`, trazabilidad, rastro en logs vs en datos | Consola → *Rastrear*, `token-prueba.ps1` | ✅ |
 | 01 | [**El proceso que se cura solo**](01-el-proceso-que-se-cura-solo.md) | "Los clientes fallan en bucle cada noche" | Contenedor, imagen, Pod, estado deseado, sondas *liveness/readiness/startup* | `clientes`, `mongodb-clientes` | ✅ |
 | 02 | **Cambiar sin apagar** | "Cada despliegue da 503 durante 10 s" | Deployment, ReplicaSet, Service, rolling update, `preStop`, PDB, HPA | `carga.js`, Topology | 📝 |
 | 03 | **El dinero no se evapora** | "Reiniciamos la BD y un saldo quedó mal" | Estado vs sin estado, PVC, StatefulSet, BD por servicio, `NUMERIC`, UPDATE atómico | `postgresql-cuentas` | 📝 |
@@ -74,7 +80,9 @@ la decisión, las alternativas y qué sacrificaste. Al final del curso, ese cuad
 C:\Users\carlos\Claude\Openshift\nubebank\herramientas\crc-arrancar.ps1
 
 # 2. Credenciales de administrador del clúster para esta terminal
-$env:KUBECONFIG = "$HOME\.crc\machines\crc\kubeconfig"
+# (copia que crea crc-arrancar.ps1; NUNCA apuntes al ~/.crc/machines/crc/kubeconfig:
+#  un "crc stop" en esta terminal lo vaciaría y el siguiente "crc start" fallaría)
+$env:KUBECONFIG = "$HOME\.kube\crc-admin"
 oc project nubebank-dev
 
 # 3. ¿Todo verde? (Git Bash)
