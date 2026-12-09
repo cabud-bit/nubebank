@@ -18,6 +18,11 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $Credencial)) { throw "No encuentro la credencial del operador: $Credencial" }
 $c = Get-Content $Credencial -Raw | ConvertFrom-Json
 # Contraseña por stdin (password=-): no queda en argumentos ni en el historial.
-$token = $c.password | oc exec -i -n nubebank-vault vault-0 -- sh -c "tr -d '\r\n' | vault write -field=token auth/userpass/login/$($c.usuario) password=-"
+# PowerShell ensucia lo que pasa por la tubería: añade "\r\n", y Windows
+# PowerShell 5.1 antepone además un BOM UTF-8 (EF BB BF) aunque se cambie
+# $OutputEncoding. Como las contraseñas que genera instalar.sh son solo
+# alfanuméricas, tr deja pasar únicamente esos caracteres (igual que en
+# vault-abrir.ps1). Sin comillas dobles dentro: 5.1 las destroza.
+$token = $c.password | oc exec -i -n nubebank-vault vault-0 -- sh -c "tr -cd A-Za-z0-9 | vault write -field=token auth/userpass/login/$($c.usuario) password=-"
 if ($LASTEXITCODE -ne 0 -or -not $token) { throw "Login de $($c.usuario) fallido (¿Vault sellado? -> .\herramientas\vault-abrir.ps1)" }
 $token
