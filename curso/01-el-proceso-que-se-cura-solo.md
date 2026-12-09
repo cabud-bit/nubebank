@@ -164,7 +164,7 @@ readinessProbe:
 Prepara **tres terminales de PowerShell** y en cada una ejecuta:
 
 ```powershell
-$env:KUBECONFIG = "$HOME\.crc\machines\crc\kubeconfig"; oc project nubebank-dev
+$env:KUBECONFIG = "$HOME\.kube\crc-admin"; oc project nubebank-dev
 ```
 
 Abre también la consola de operación, pestaña **Estado**.

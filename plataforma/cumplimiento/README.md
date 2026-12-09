@@ -88,7 +88,7 @@ o (c) un ajuste de umbral que **nombra** cada excepción. Todo lo demás se arre
 7. **La CA del banco también afecta a las herramientas.** `crc start` inicia sesión por la
    ruta de OAuth, que ahora firma la CA del banco: falla con *certificate signed by unknown
    authority* y deja `~/.kube/config` **vacío**. Mientras tanto, el certificado de admin de CRC:
-   `$env:KUBECONFIG = "$HOME\.crc\machines\crc\kubeconfig"`.
+   `$env:KUBECONFIG = "$HOME\.kube\crc-admin"`.
 8. **Los valores por defecto de los operadores son de producción.** El Sensor de RHACS pide
    2 CPU / 4 Gi: en un nodo al 92 % de CPU reservada se quedó *Pending*. Loki `1x.demo`
    admite 4 MB/s y la auditoría con cuerpos de petición llega a ráfagas: respondía *429*.

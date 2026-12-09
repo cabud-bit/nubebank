@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 #  ROTURA DE CRISTAL: regenerar un token raíz de Vault (solo emergencias)
 # =====================================================================
 # El token raíz original está REVOCADO. Si hiciera falta (el operador perdió

@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 #  Token de administración de Vault (operador) para una sesión de trabajo
 # =====================================================================
 # El token RAÍZ está revocado: el trabajo diario se hace como "operador"

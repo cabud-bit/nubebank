@@ -27,7 +27,10 @@ cliente** (`CN=system:admin`, `O=system:masters`). El API server lo valida por
 sí mismo, sin el servidor OAuth ni Keycloak. Vence en 2036.
 
 ```powershell
-$env:KUBECONFIG = "$HOME\.crc\machines\crc\kubeconfig"
+# Copia creada por crc-arrancar.ps1. Si no existe:
+#   Copy-Item "$HOME\.crc\machines\crc\kubeconfig" "$HOME\.kube\crc-admin"
+# (no uses el archivo interno directamente: "crc stop" lo vacía)
+$env:KUBECONFIG = "$HOME\.kube\crc-admin"
 oc whoami        # -> system:admin
 ```
 
@@ -55,7 +58,14 @@ oc logs deploy/keycloak -n nubebank-iam --previous --tail=100   # si se reinici�
 | `CrashLoopBackOff`, `OOMKilled` | Memoria insuficiente | Ver `resources` en `keycloak.yaml` |
 | Pod `Running` y sin `Ready` | `/auth/health/ready` falla: base de datos (dev-file) dañada o arranque lento | Esperar al `startupProbe`; si persiste, revisar los logs |
 | No existe el Deployment | Borrado, o la app de Argo `nubebank-plataforma` no sincroniza | `oc get application nubebank-plataforma -n openshift-gitops` |
-| Keycloak `Ready` pero la consola no deja entrar | Falta `sso.apps-crc.testing` en el archivo `hosts`: CRC solo añade las Routes con `spec.host` y las `sso-*` usan `subdomain` | Añadir como administrador `127.0.0.1 sso.apps-crc.testing` a `C:\Windows\System32\drivers\etc\hosts` |
+| Keycloak `Ready` pero la consola no deja entrar | Falta `sso.apps-crc.testing` en el archivo `hosts`: CRC solo añade las Routes con `spec.host` y las `sso-*` usan `subdomain` | Añadir como administrador `127.0.0.1 sso.apps-crc.testing` a `C:\Windows\System32\drivers\etc\hosts`, **fuera** de la sección `# Added by CRC` … `# End of CRC section`: `crc start` reescribe esa sección y borra lo que haya dentro (pasó el 2026-12-07). Ver el comando debajo de esta tabla. `herramientas\crc-arrancar.ps1` avisa si falta |
+
+Añadir la entrada de `sso` al final del `hosts`, fuera de la sección de CRC
+(PowerShell **como administrador**):
+
+```powershell
+Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "`r`n127.0.0.1        sso.apps-crc.testing"
+```
 
 Comprobar que Keycloak responde de verdad, desde fuera:
 
