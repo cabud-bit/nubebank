@@ -1,0 +1,11 @@
+# Turno 02 · Parche: añade el preStop a la maqueta "eco" (strategic merge patch)
+#   oc patch deploy/eco -n labs --patch-file C:\Users\carlos\Claude\Openshift\nubebank\curso\laboratorios\turno02-con-prestop.yaml
+# Cambiar la plantilla del pod ya provoca un rolling update.
+spec:
+  template:
+    spec:
+      containers:
+        - name: nginx
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "5"] }

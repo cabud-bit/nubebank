@@ -1,0 +1,70 @@
+# =====================================================================
+#  Turno 02 · Maqueta para romper un rolling update SIN que Argo la arregle
+# =====================================================================
+# Un servicio mínimo (nginx) con 2 réplicas, su Service y su Route, en el
+# proyecto "labs". Nadie lo vigila: ni Argo CD ni el mesh ni las cuotas del
+# banco. Aquí puedes quitar y poner el preStop y medir la diferencia.
+#
+#   oc apply -n labs -f C:\Users\carlos\Claude\Openshift\nubebank\curso\laboratorios\turno02-maqueta.yaml
+#   oc get route eco -n labs          # la URL para la carga
+#   oc delete -n labs -f C:\Users\carlos\Claude\Openshift\nubebank\curso\laboratorios\turno02-maqueta.yaml   # al terminar
+#
+# Imagen: nginx-unprivileged está en la lista de registros permitidos del clúster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eco
+  labels: { app: eco }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # igual que los servicios del banco
+  selector:
+    matchLabels: { app: eco }
+  template:
+    metadata:
+      labels: { app: eco }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine
+          ports:
+            - { containerPort: 8080, name: http }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 2
+          # ---- El experimento ----
+          # Sin preStop: al recibir SIGTERM nginx se cierra en el acto, aunque
+          # el router todavía no se haya enterado de que este pod se va.
+          # Para la segunda medición se añade con turno02-con-prestop.yaml.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 20m, memory: 16Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: eco
+  labels: { app: eco }
+spec:
+  selector: { app: eco }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: eco
+  labels: { app: eco }
+spec:
+  host: eco-labs.apps-crc.testing
+  to: { kind: Service, name: eco }
+  port: { targetPort: http }
+  tls: { termination: edge }

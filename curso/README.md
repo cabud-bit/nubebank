@@ -55,7 +55,7 @@ la decisión, las alternativas y qué sacrificaste. Al final del curso, ese cuad
 |---|---|---|---|---|---|
 | 00 | [**El mapa del banco**](00-el-mapa-del-banco.md) | "Un cliente dice que su transferencia desapareció" | Microservicio, gateway, `X-Request-Id`, trazabilidad, rastro en logs vs en datos | Consola → *Rastrear*, `token-prueba.ps1` | ✅ |
 | 01 | [**El proceso que se cura solo**](01-el-proceso-que-se-cura-solo.md) | "Los clientes fallan en bucle cada noche" | Contenedor, imagen, Pod, estado deseado, sondas *liveness/readiness/startup* | `clientes`, `mongodb-clientes` | ✅ |
-| 02 | **Cambiar sin apagar** | "Cada despliegue da 503 durante 10 s" | Deployment, ReplicaSet, Service, rolling update, `preStop`, PDB, HPA | `carga.js`, Topology | 📝 |
+| 02 | [**Cambiar sin apagar**](02-cambiar-sin-apagar.md) | "Cada despliegue deja unos pocos 503" *(real)* | Deployment, ReplicaSet, Service, EndpointSlice, rolling update, `preStop`, PDB, HPA, medir con control | `carga.js`, maqueta `eco` en `labs` | ✅ |
 | 03 | **El dinero no se evapora** | "Reiniciamos la BD y un saldo quedó mal" | Estado vs sin estado, PVC, StatefulSet, BD por servicio, `NUMERIC`, UPDATE atómico | `postgresql-cuentas` | 📝 |
 | 04 | **Una transferencia, tres servicios** | "Se debitó pero no se acreditó" | Saga orquestada, compensación, idempotencia (`Idempotency-Key`), reintentos | `caos-transferencias.js` | 📝 |
 | 05 | **¿Quién eres y qué puedes hacer?** | "admin.app no puede entrar al portal" *(real)* | OIDC, JWT, roles, autorización por propiedad, mínimo privilegio | Keycloak, jwt.io local | 📝 |

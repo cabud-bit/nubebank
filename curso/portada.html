@@ -185,7 +185,7 @@ const B = [
 const T = [
   {b:0,t:"El mapa del banco",i:"Un cliente dice que su transferencia desapareció.",k:["Microservicio","Gateway","X-Request-Id","Trazabilidad","Rastro en logs vs en datos"],p:"Consola → Rastrear, token-prueba.ps1",f:"00-el-mapa-del-banco.md"},
   {b:0,t:"El proceso que se cura solo",i:"La BD paró 6 min; Clientes volvió más tarde, con 5 reinicios y CrashLoopBackOff.",k:["Imagen","Contenedor","Pod","Estado deseado","Sondas liveness / readiness / startup","Backoff"],p:"clientes, mongodb-clientes",f:"01-el-proceso-que-se-cura-solo.md"},
-  {b:0,t:"Cambiar sin apagar",i:"Cada despliegue da 503 durante 10 s.",k:["Deployment","ReplicaSet","Service","Rolling update","preStop","PDB","HPA"],p:"carga.js, Topology"},
+  {b:0,t:"Cambiar sin apagar",i:"Cada despliegue deja unos pocos 503 (10 de 127.391, medido).",k:["Deployment","ReplicaSet","Service","EndpointSlice","Rolling update","preStop","PDB","HPA","Medir con control"],p:"carga.js, maqueta eco en labs",f:"02-cambiar-sin-apagar.md"},
   {b:0,t:"El dinero no se evapora",i:"Reiniciamos la BD y un saldo quedó mal.",k:["Con estado / sin estado","PVC","StatefulSet","BD por servicio","NUMERIC","UPDATE atómico"],p:"postgresql-cuentas"},
   {b:0,t:"Una transferencia, tres servicios",i:"Se debitó pero no se acreditó.",k:["Saga orquestada","Compensación","Idempotency-Key","Reintentos"],p:"caos-transferencias.js"},
   {b:1,t:"¿Quién eres y qué puedes hacer?",i:"admin.app no puede entrar al portal (pasó de verdad).",k:["OIDC","JWT","Roles","Autorización por propiedad","Mínimo privilegio"],p:"Keycloak"},

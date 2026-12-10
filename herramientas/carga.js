@@ -2,6 +2,8 @@
 //  Generador de carga para NubeBank (autoescalado y experimentos de caos)
 // =====================================================================
 // Uso:  node herramientas/carga.js <token> [segundos=180] [concurrencia=40] [ruta=/api/cuentas]
+// Variables opcionales: GW=<url base> (otro destino, p. ej. una Route de labs)
+//                       RITMO=<peticiones por segundo en total> (por defecto, sin tope)
 // Lanza peticiones GET en paralelo contra el gateway y muestra cada 5 s las
 // respuestas OK, los errores y la latencia p95. Al final: resumen por código HTTP.
 // Solo para desarrollo (CRC usa un certificado autofirmado).
@@ -15,8 +17,23 @@ const fin = Date.now() + Number(segs) * 1000;
 let ok = 0, err = 0, lat = [];
 const total = { ok: 0, codigos: {} };
 
+// RITMO=n (opcional): como máximo n peticiones por segundo EN TOTAL, repartidas
+// entre los trabajadores. Sirve para medir sin chocar con el límite del gateway
+// (10 r/s por IP, ráfaga de 20): sin RITMO, casi todo vuelve como 429.
+const RITMO = Number(process.env.RITMO || 0);
+let siguiente = Date.now();
+async function turno() {
+  if (!RITMO) return;
+  const mio = Math.max(siguiente, Date.now());
+  siguiente = mio + 1000 / RITMO;
+  const espera = mio - Date.now();
+  if (espera > 0) await new Promise((ok) => setTimeout(ok, espera));
+}
+
 async function trabajador() {
   while (Date.now() < fin) {
+    await turno();
+    if (Date.now() >= fin) break;
     const t0 = performance.now();
     let codigo;
     try {
