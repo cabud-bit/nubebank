@@ -38,3 +38,5 @@ prueba de que no solo sabes **qué** hace NubeBank, sino **por qué** y **a qué
 <!-- Turno 01: "Diseño de sondas para los 6 servicios de NubeBank" -->
 
 <!-- Turno 02: "Política de despliegue de NubeBank: ¿se puede desplegar en horario de oficina?" -->
+
+<!-- Turno 03: "Dónde vive el dinero de NubeBank y cómo sabemos que está bien" -->

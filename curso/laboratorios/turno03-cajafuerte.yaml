@@ -1,0 +1,178 @@
+# =====================================================================
+#  Turno 03 · "Caja fuerte": un PostgreSQL propio como StatefulSet
+# =====================================================================
+# Una base de datos de juguete en el proyecto "labs", con la misma imagen
+# que usa NubeBank. Sirve para ver en vivo identidad estable, disco
+# persistente y la carrera de "leer-calcular-escribir", sin tocar el banco.
+#
+# Antes (una sola vez), el Secret con una contraseña aleatoria: así no hay
+# ninguna contraseña escrita en este YAML (turno 10).
+#   $p = -join ((48..57) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
+#   oc create secret generic cajafuerte -n labs --from-literal=password=$p
+# Luego:
+#   oc apply -n labs -f C:\Users\carlos\Claude\Openshift\nubebank\curso\laboratorios\turno03-cajafuerte.yaml
+#
+# Los scripts del ConfigMap se ejecutan DENTRO del pod (oc exec ... bash /scripts/x.sh):
+# así no hay que pasar SQL por la tubería de PowerShell.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cajafuerte-scripts
+  labels: { app: cajafuerte }
+data:
+  # Crea (o reinicia) la cuenta de prueba: saldo 900, libro de movimientos vacío.
+  preparar.sh: |
+    psql -q -d cajafuerte -v ON_ERROR_STOP=1 <<'SQL'
+    SET client_min_messages = warning;
+    CREATE TABLE IF NOT EXISTS cuentas (
+      id    INT PRIMARY KEY,
+      saldo NUMERIC(18,2) NOT NULL CHECK (saldo >= 0)
+    );
+    CREATE TABLE IF NOT EXISTS movimientos (
+      id               BIGSERIAL PRIMARY KEY,
+      monto            NUMERIC(18,2) NOT NULL,
+      saldo_resultante NUMERIC(18,2) NOT NULL,
+      fecha            TIMESTAMPTZ DEFAULT clock_timestamp()
+    );
+    TRUNCATE movimientos;
+    INSERT INTO cuentas VALUES (1, 900) ON CONFLICT (id) DO UPDATE SET saldo = 900;
+    SQL
+    echo "Cuenta 1 con saldo 900 y sin movimientos."
+
+  # 20 retiros de 100 A LA VEZ contra una cuenta con 900.
+  #   mala  -> como el endpoint /retiros-inseguro de la fase 2:
+  #            lee el saldo, "piensa" 50 ms, escribe saldo = leído - 100
+  #   buena -> como aplicarMovimiento() de Cuentas:
+  #            UPDATE saldo = saldo - 100 WHERE saldo >= 100 (atómico)
+  carrera.sh: |
+    modo="${1:-mala}"
+    bash /scripts/preparar.sh >/dev/null
+    for i in $(seq 1 20); do
+      if [ "$modo" = "mala" ]; then
+        psql -q -d cajafuerte -At <<'SQL' >/dev/null 2>&1 &
+    SELECT saldo AS leido FROM cuentas WHERE id = 1 \gset
+    SELECT pg_sleep(0.05);
+    UPDATE cuentas SET saldo = :leido - 100 WHERE id = 1 AND :leido >= 100;
+    INSERT INTO movimientos (monto, saldo_resultante) SELECT 100, :leido - 100 WHERE :leido >= 100;
+    SQL
+      else
+        psql -q -d cajafuerte -At <<'SQL' >/dev/null 2>&1 &
+    SELECT pg_sleep(0.05);
+    WITH r AS (
+      UPDATE cuentas SET saldo = saldo - 100 WHERE id = 1 AND saldo >= 100 RETURNING saldo
+    )
+    INSERT INTO movimientos (monto, saldo_resultante) SELECT 100, saldo FROM r;
+    SQL
+      fi
+    done
+    wait
+    bash /scripts/libro.sh
+
+  # El "auditor": ¿cuadra el saldo con el libro de movimientos?
+  libro.sh: |
+    psql -d cajafuerte -At -F ' | ' <<'SQL'
+    SELECT 'retiros entregados: ' || count(*) || '  ($' || coalesce(sum(monto),0) || ')' FROM movimientos;
+    SELECT 'saldo en la cuenta: $' || saldo FROM cuentas WHERE id = 1;
+    SELECT CASE WHEN d = 0 THEN 'CUADRA: 900 - entregado = saldo'
+                WHEN d < 0 THEN 'NO CUADRA: se entregaron $' || -d || ' más de lo que bajó el saldo'
+                ELSE 'NO CUADRA: el saldo bajó $' || d || ' sin movimientos que lo expliquen' END
+    FROM (SELECT 900 - coalesce(sum(m.monto),0) - c.saldo AS d
+          FROM cuentas c LEFT JOIN movimientos m ON true WHERE c.id = 1 GROUP BY c.saldo) x;
+    SQL
+
+  # Copia lógica (pg_dump). OJO: la deja en el MISMO disco que la base, a
+  # propósito, para la pregunta del final del L4. Un backup de verdad va a otro sitio.
+  respaldo.sh: |
+    pg_dump -Fc -d cajafuerte -f /var/lib/pgsql/data/respaldo.dump
+    echo "Respaldo hecho: $(ls -lh /var/lib/pgsql/data/respaldo.dump | awk '{print $5, $6, $7, $8}')"
+
+  # El "despliegue con bug": borra el libro de movimientos.
+  accidente.sh: |
+    psql -d cajafuerte -Atc "DELETE FROM movimientos" | sed 's/^/filas borradas: /'
+    psql -d cajafuerte -Atc "SELECT 'movimientos que quedan: ' || count(*) FROM movimientos"
+
+  # Restaura SOLO la tabla movimientos desde el respaldo.
+  restaurar.sh: |
+    psql -q -d cajafuerte -c "TRUNCATE movimientos"
+    pg_restore -d cajafuerte --data-only -t movimientos /var/lib/pgsql/data/respaldo.dump
+    bash /scripts/libro.sh
+
+  # Por qué el dinero no se guarda en float.
+  dinero.sh: |
+    psql -d cajafuerte <<'SQL'
+    SELECT 0.1::float8 + 0.2::float8           AS "float: 0.1 + 0.2",
+           0.1::numeric + 0.2::numeric         AS "numeric: 0.1 + 0.2";
+    SELECT sum(0.1::float8)                    AS "float: diez veces 0.1",
+           sum(0.1::numeric)                   AS "numeric: diez veces 0.1"
+    FROM generate_series(1, 10);
+    SELECT 9007199254740993::float8::numeric   AS "float con 16 cifras",
+           9007199254740993::numeric           AS "numeric con 16 cifras";
+    SQL
+---
+# Service "headless" (clusterIP: None): no balancea; da un DNS por pod:
+#   cajafuerte-0.cajafuerte.labs.svc.cluster.local
+apiVersion: v1
+kind: Service
+metadata:
+  name: cajafuerte
+  labels: { app: cajafuerte }
+spec:
+  clusterIP: None
+  selector: { app: cajafuerte }
+  ports:
+    - { name: postgresql, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cajafuerte
+  labels: { app: cajafuerte }
+spec:
+  serviceName: cajafuerte
+  replicas: 1
+  selector:
+    matchLabels: { app: cajafuerte }
+  template:
+    metadata:
+      labels: { app: cajafuerte }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgresql
+          # La misma imagen (y digest) que postgresql-cuentas: ya está en el nodo.
+          image: registry.redhat.io/rhel9/postgresql-15@sha256:5ce0cfc510cf65442c21c7b8cd36e8f169536cd50d0c6e1010a8d9bb8bf13ab3
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: POSTGRESQL_USER, value: cajero }
+            - { name: POSTGRESQL_DATABASE, value: cajafuerte }
+            - name: POSTGRESQL_PASSWORD
+              valueFrom: { secretKeyRef: { name: cajafuerte, key: password } }
+          ports:
+            - { containerPort: 5432, name: postgresql }
+          readinessProbe:
+            exec: { command: ["/usr/libexec/check-container"] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: datos, mountPath: /var/lib/pgsql/data }       # PERSISTENTE (PVC)
+            - { name: scripts, mountPath: /scripts }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: cajafuerte-scripts }
+  # Un PVC por réplica, creado solo: datos-cajafuerte-0
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+        labels: { app: cajafuerte }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

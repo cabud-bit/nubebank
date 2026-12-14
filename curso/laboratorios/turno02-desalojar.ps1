@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 #  Turno 02 · Pide a Kubernetes que DESALOJE (evict) los pods de un servicio
 # =====================================================================
 # Un desalojo es una interrupción VOLUNTARIA: lo que hace "oc adm drain" al
